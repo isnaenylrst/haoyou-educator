@@ -202,12 +202,17 @@
                             data-url="{{ route('admin.calon-siswa.followup', $candidate) }}"
                             data-name="{{ $candidate->name }}"
                             data-program="{{ $waProgram }}"
+                            data-status="{{ $fu?->status }}"
                             data-phone="{{ $candidate->phone }}"
                             data-parent-phone="{{ $candidate->parent_phone }}"
                             onclick="openFollowUpModal(this)"
                             title="Klik untuk mencatat follow up">
                             @if ($fu)
-                                <div>{{ \Carbon\Carbon::parse($fu->followup_date)->translatedFormat('d M Y') }}</div>
+                                <span class="badge {{ $followUpStatusColors[$fu->status] ?? 'badge-pending' }}">
+                                    <span class="badge-dot"></span>
+                                    {{ $fu->status }}
+                                </span>
+                                <div class="fu-date">{{ \Carbon\Carbon::parse($fu->followup_date)->translatedFormat('d M Y') }}</div>
                                 @if ($fu->next_followup)
                                     <div class="fu-date">Berikutnya: {{ \Carbon\Carbon::parse($fu->next_followup)->translatedFormat('d M Y') }}</div>
                                 @endif
@@ -320,7 +325,17 @@
                 </div>
 
                 <div class="modal-body">
-                    {{-- Status follow up belum dibuat --}}
+                    <div class="form-section">
+                        <div class="form-field full">
+                            <label for="fu_status">Status *</label>
+                            <select name="status" id="fu_status" required>
+                                @foreach ($followUpStatuses as $st)
+                                    <option value="{{ $st }}">{{ $st }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                    </div>
+
                     <div class="form-section">
                         <div class="form-field full">
                             <label for="fu_date">Tanggal Follow Up</label>
@@ -969,6 +984,13 @@
         document.getElementById('fu_candidate_name').textContent = cell.dataset.name;
         document.getElementById('fu_note').value = '';
         document.getElementById('fu_next').value = '';
+
+        // Pilihan awal: status follow up terakhir, kalau belum ada pakai status pertama di daftar
+        if (cell.dataset.status) {
+            document.getElementById('fu_status').value = cell.dataset.status;
+        } else {
+            document.getElementById('fu_status').selectedIndex = 0;
+        }
         document.getElementById('fu_date').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
         fuWaContext = {

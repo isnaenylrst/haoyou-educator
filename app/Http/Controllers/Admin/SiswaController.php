@@ -10,6 +10,7 @@ use App\Models\ClassModel;
 use App\Models\ClassSchedule;
 use App\Models\ClassSession;
 use App\Models\ConvertDraft;
+use App\Models\FollowUpStatus;
 use App\Models\FollowUpTemplate;
 use App\Models\PrivatePackage;
 use App\Models\Program;
@@ -152,7 +153,9 @@ class SiswaController extends Controller
             ->groupBy('enrollment_id')
             ->map(fn ($rows) => $rows->first());
 
-        $followUpStatuses = EnrollmentFollowUp::STATUSES;
+        // Status follow up diatur admin di halaman Template Follow Up
+        $followUpStatuses     = FollowUpStatus::names('siswa');
+        $followUpStatusColors = FollowUpStatus::badgeMap('siswa');
 
         // Template pesan WhatsApp untuk follow up siswa (diatur di halaman Template Follow Up)
         $waTemplates = FollowUpTemplate::where('target', 'siswa')
@@ -165,7 +168,7 @@ class SiswaController extends Controller
 
         return view('admin.siswa.siswa', compact(
             'students', 'categories', 'stats', 'attendedMap', 'absentMap', 'heldMap',
-            'latestEnrollmentIds', 'followUps', 'followUpStatuses', 'waTemplates', 'rangeLabel'
+            'latestEnrollmentIds', 'followUps', 'followUpStatuses', 'followUpStatusColors', 'waTemplates', 'rangeLabel'
         ));
     }
 
@@ -196,7 +199,7 @@ class SiswaController extends Controller
     public function storeFollowUp(Request $request, Student $siswa)
     {
         $data = $request->validate([
-            'status'         => ['required', Rule::in(EnrollmentFollowUp::STATUSES)],
+            'status'         => ['required', Rule::in(FollowUpStatus::names('siswa'))],
             'followed_up_at' => ['nullable', 'date', 'before_or_equal:today'],
             'note'           => ['nullable', 'string', 'max:500'],
         ]);

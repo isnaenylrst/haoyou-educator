@@ -68,6 +68,7 @@ use App\Http\Controllers\Admin\StudentLearningRequestController as AdminStudentL
 use App\Http\Controllers\Admin\TrainingMaterialController as AdminTrainingMaterialController;
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\FollowUpTemplateController;
+use App\Http\Controllers\Admin\FollowUpStatusController;
 
 // ===== GURU =====
 use App\Http\Controllers\Guru\NotifikasiController as GuruNotifikasiController;
@@ -1408,4 +1409,11 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('follow-up-template.update');
     Route::delete('/follow-up-template/{template}', [FollowUpTemplateController::class, 'destroy'])
         ->name('follow-up-template.destroy');
+
+    Route::post('follow-up-status', [FollowUpStatusController::class, 'store'])
+        ->name('follow-up-status.store');
+    Route::put('follow-up-status/{status}', [FollowUpStatusController::class, 'update'])
+        ->name('follow-up-status.update');
+    Route::delete('follow-up-status/{status}', [FollowUpStatusController::class, 'destroy'])
+        ->name('follow-up-status.destroy');
 });

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin\CalonSiswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\CandidateStudent;
+use App\Models\FollowUpStatus;
 use App\Models\FollowUpTemplate;
 use App\Models\CandidateStudentAvailableSchedule;
 use App\Models\PrivatePackage;
@@ -145,9 +146,15 @@ class CalonSiswaController extends Controller
             ->orderBy('id')
             ->get(['id', 'template_name', 'message_body']);
 
+        // Status follow up diatur admin di halaman Template Follow Up
+        $followUpStatuses     = FollowUpStatus::names('calon_siswa');
+        $followUpStatusColors = FollowUpStatus::badgeMap('calon_siswa');
+
         return view('admin.calon-siswa.index', compact(
             'candidateStudents',
             'waTemplates',
+            'followUpStatuses',
+            'followUpStatusColors',
             'totalLead',
             'trialToday',
             'konsulToday',
@@ -223,7 +230,7 @@ class CalonSiswaController extends Controller
                 'followup_method' => 'Manual',
                 'note' => 'Lead baru dibuat.',
                 'next_followup' => now()->addDays(3),
-                'status' => 'Pending',
+                'status' => FollowUpStatus::defaultName('calon_siswa'),
             ]);
         });
 
@@ -251,13 +258,14 @@ class CalonSiswaController extends Controller
 
     /**
      * Catat follow up calon siswa dari kolom Follow Up di daftar.
-     * Status follow up belum dibuat, jadi sementara memakai 'Pending' (sama dengan follow up pertama saat lead dibuat).
+     * Status memakai daftar status calon siswa yang diatur di halaman Template Follow Up.
      */
     public function storeFollowUp(Request $request, CandidateStudent $candidateStudent)
     {
         $data = $request->validate([
             'followup_date'         => ['nullable', 'date', 'before_or_equal:today'],
             'next_followup'         => ['nullable', 'date', 'after_or_equal:today'],
+            'status'                => ['nullable', Rule::in(FollowUpStatus::names('calon_siswa'))],
             'note'                  => ['nullable', 'string', 'max:500'],
             'follow_up_template_id' => [
                 'nullable',
@@ -277,7 +285,7 @@ class CalonSiswaController extends Controller
             'followup_method'       => 'Manual',
             'note'                  => $data['note'] ?? null,
             'next_followup'         => $data['next_followup'] ?? $date->copy()->addDays(3),
-            'status'                => 'Pending',
+            'status'                => $data['status'] ?? FollowUpStatus::defaultName('calon_siswa'),
         ]);
 
         return back()->with('success', "Follow up {$candidateStudent->name} berhasil dicatat.");
