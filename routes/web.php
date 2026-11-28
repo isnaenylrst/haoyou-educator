@@ -67,6 +67,7 @@ use App\Http\Controllers\Admin\RetentionController;
 use App\Http\Controllers\Admin\StudentLearningRequestController as AdminStudentLearningRequestController;
 use App\Http\Controllers\Admin\TrainingMaterialController as AdminTrainingMaterialController;
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Admin\FollowUpTemplateController;
 
 // ===== GURU =====
 use App\Http\Controllers\Guru\NotifikasiController as GuruNotifikasiController;
@@ -1015,6 +1016,8 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('convert.plan');
         Route::get('/{candidateStudent}/convert/invoice', [ConvertController::class, 'invoice'])
             ->name('convert.invoice');
+        Route::post('/{candidateStudent}/followup', [CalonSiswaController::class, 'storeFollowUp'])
+            ->name('followup');
             
     });
     
@@ -1324,8 +1327,6 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('progress-report');
     Route::post('/progress-report/remind', [ProgressReportController::class, 'remind'])
         ->name('progress-report.remind');
-    Route::patch('/progress-report/{report}/follow-up', [ProgressReportController::class, 'followUp'])
-        ->name('progress-report.follow-up');
     Route::get('/progress-report/{report}/lihat', [ProgressReportController::class, 'lihat'])
         ->name('progress-report.lihat');
     Route::get('/progress-report/{report}/unduh', [ProgressReportController::class, 'unduh'])
@@ -1398,4 +1399,13 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('training.download');
     Route::get('/training/{id}/stream', [AdminTrainingMaterialController::class, 'streamVideo'])
         ->name('training.stream');
+
+    Route::get('/follow-up-template', [FollowUpTemplateController::class, 'index'])
+        ->name('follow-up-template.index');
+    Route::post('/follow-up-template', [FollowUpTemplateController::class, 'store'])
+        ->name('follow-up-template.store');
+    Route::put('/follow-up-template/{template}', [FollowUpTemplateController::class, 'update'])
+        ->name('follow-up-template.update');
+    Route::delete('/follow-up-template/{template}', [FollowUpTemplateController::class, 'destroy'])
+        ->name('follow-up-template.destroy');
 });

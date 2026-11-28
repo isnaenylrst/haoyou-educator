@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\ClassEnrollment;
+use App\Models\EnrollmentFollowUp;
 use App\Models\Payment;
-use App\Models\ProgressReport;
 use App\Models\Teacher;
 use App\Models\TeachingJournal;
 use Carbon\Carbon;
@@ -231,12 +231,12 @@ class RetentionService
     {
         $rows = $this->finishedEnrollments($start, $end, $teacherId);
 
-        // status follow up yang dicatat admin di Progress Report (hanya info tambahan)
+        // status follow up terakhir yang dicatat admin di halaman Siswa (hanya info tambahan)
         $followUps = $rows->isEmpty()
             ? collect()
-            : ProgressReport::whereIn('enrollment_id', $rows->pluck('id'))
+            : EnrollmentFollowUp::whereIn('enrollment_id', $rows->pluck('id'))
                 ->orderBy('id')
-                ->pluck('follow_up_status', 'enrollment_id');
+                ->pluck('status', 'enrollment_id');
 
         $order = ['paid' => 0, 'unpaid' => 1, 'none' => 2, 'expired' => 3];
 

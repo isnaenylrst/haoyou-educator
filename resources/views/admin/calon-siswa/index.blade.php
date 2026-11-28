@@ -4,6 +4,10 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <style>
+        .fu-cell { cursor:pointer; }
+        .fu-date { font-size:12px; color:#6b7280; margin-top:2px; }
+    </style>
 @endpush
 
 @section('content')
@@ -119,7 +123,8 @@
                     <th style="text-align: center; vertical-align: middle;">Status Trial</th>
                     <th style="text-align: center; vertical-align: middle;">Tanggal Trial</th>
                     <th style="text-align: center; vertical-align: middle;">Jadwal Konsultasi</th>
-                    <th style="text-align: center; vertical-align: middle;"">Aksi</th>
+                    <th style="text-align: center; vertical-align: middle;">Follow Up</th>
+                    <th style="text-align: center; vertical-align: middle;">Aksi</th>
                 </tr>
             </thead>
 
@@ -188,6 +193,29 @@
                             {{ $candidate->consultation_date ? \Carbon\Carbon::parse($candidate->consultation_date)->format('d M Y') : '-' }}
                         </td>
 
+                        {{-- Follow Up --}}
+                        @php
+                            $fu          = $candidate->latestFollowUp;
+                            $waProgram   = $candidate->program?->program_name ?? $candidate->privatePackage?->package_name ?? '';
+                        @endphp
+                        <td class="fu-cell" style="text-align: center; vertical-align: middle;"
+                            data-url="{{ route('admin.calon-siswa.followup', $candidate) }}"
+                            data-name="{{ $candidate->name }}"
+                            data-program="{{ $waProgram }}"
+                            data-phone="{{ $candidate->phone }}"
+                            data-parent-phone="{{ $candidate->parent_phone }}"
+                            onclick="openFollowUpModal(this)"
+                            title="Klik untuk mencatat follow up">
+                            @if ($fu)
+                                <div>{{ \Carbon\Carbon::parse($fu->followup_date)->translatedFormat('d M Y') }}</div>
+                                @if ($fu->next_followup)
+                                    <div class="fu-date">Berikutnya: {{ \Carbon\Carbon::parse($fu->next_followup)->translatedFormat('d M Y') }}</div>
+                                @endif
+                            @else
+                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                            @endif
+                        </td>
+
                         {{-- Action --}}
                         <td>
                             <div class="row-actions">
@@ -198,24 +226,6 @@
                                     onclick="openEditModal({{ $candidate->id }})">
                                     <i class="fa-regular fa-pen-to-square"></i>
                                 </button>
-
-                                @if ($candidate->whatsapp_url)
-                                    <a href="{{ $candidate->whatsapp_url }}"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        class="icon-btn wa"
-                                        title="Follow Up via WhatsApp">
-                                        <i class="fa-brands fa-whatsapp"></i>
-                                    </a>
-                                @else
-                                    <button type="button"
-                                        class="icon-btn wa"
-                                        title="Nomor WhatsApp belum diisi"
-                                        disabled
-                                        style="opacity:.4;cursor:not-allowed;">
-                                        <i class="fa-brands fa-whatsapp"></i>
-                                    </button>
-                                @endif
 
                                 <a href="{{ route('admin.calon-siswa.convert', $candidate->id) }}"
                                     class="icon-btn convert"
@@ -290,6 +300,88 @@
                     </nav>
                 @endif
             </div>
+        </div>
+    </div>
+
+    {{-- ========================= MODAL — FOLLOW UP ========================= --}}
+    <div class="modal-overlay" id="followUpModalOverlay">
+        <div class="modal">
+            <form id="followUpForm" method="POST">
+                @csrf
+
+                <div class="modal-head">
+                    <div>
+                        <div class="modal-title">Follow Up Calon Siswa</div>
+                        <div class="modal-sub" id="fu_candidate_name">-</div>
+                    </div>
+                    <button type="button" class="modal-close" onclick="closeFollowUpModal()" aria-label="Tutup">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+
+                <div class="modal-body">
+                    {{-- Status follow up belum dibuat --}}
+                    <div class="form-section">
+                        <div class="form-field full">
+                            <label for="fu_date">Tanggal Follow Up</label>
+                            <input type="date" name="followup_date" id="fu_date" max="{{ now()->toDateString() }}">
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <div class="form-field full">
+                            <label for="fu_next">Follow Up Berikutnya</label>
+                            <input type="date" name="next_followup" id="fu_next" min="{{ now()->toDateString() }}">
+                            <small style="color: #6b7280;">Kosong = 3 hari setelah tanggal follow up.</small>
+                        </div>
+                    </div>
+
+                    <div class="form-section">
+                        <div class="form-field full">
+                            <label for="fu_note">Catatan</label>
+                            <textarea name="note" id="fu_note" rows="4" maxlength="500"
+                                      placeholder="Hasil percakapan, kendala, atau rencana lanjut."></textarea>
+                        </div>
+                    </div>
+
+                    {{-- Pesan WhatsApp dari template (diatur di halaman Template Follow Up) --}}
+                    <div class="form-section" style="margin-bottom: 0; border-top: 1px dashed #e5e7eb; padding-top: 14px;">
+                        <div class="form-field full">
+                            <label for="fu_wa_template"><i class="fa-brands fa-whatsapp"></i> Pesan WhatsApp</label>
+                            <select name="follow_up_template_id" id="fu_wa_template" onchange="fillFollowUpMessage()">
+                                <option value="">- Pilih template -</option>
+                                @foreach ($waTemplates as $tpl)
+                                    <option value="{{ $tpl->id }}">{{ $tpl->template_name }}</option>
+                                @endforeach
+                            </select>
+                            <small style="color: #6b7280;">Template yang dipilih ikut tercatat di riwayat follow up.</small>
+                        </div>
+
+                        <div class="form-field full" style="margin-top: 10px;">
+                            <textarea id="fu_wa_message" rows="5" placeholder="Pilih template atau tulis pesan sendiri."></textarea>
+                            <small style="color: #6b7280;">
+                                Placeholder yang belum terisi diisi manual sebelum dikirim.
+                            </small>
+                        </div>
+
+                        <div class="form-field full" style="margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                            <select id="fu_wa_target" style="flex: 1; min-width: 180px;"></select>
+                            <button type="button" class="btn btn-secondary" onclick="sendFollowUpWa()">
+                                <i class="fa-brands fa-whatsapp"></i> Kirim via WhatsApp
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="modal-foot">
+                    <div class="modal-foot-right">
+                        <button type="button" class="btn btn-secondary" onclick="closeFollowUpModal()">Batal</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="fa-solid fa-check"></i> Simpan
+                        </button>
+                    </div>
+                </div>
+            </form>
         </div>
     </div>
 
@@ -863,6 +955,92 @@
 
     document.getElementById('editModalOverlay').addEventListener('click', function (e) {
         if (e.target === this) closeEditModal();
+    });
+
+    /* ============================================================
+       MODAL: FOLLOW UP CALON SISWA
+    ============================================================ */
+    const FU_TEMPLATES = @json($waTemplates);
+    const FU_ADMIN_NAME = @json(auth()->user()->name ?? '');
+    let fuWaContext = {};
+
+    function openFollowUpModal(cell) {
+        document.getElementById('followUpForm').action = cell.dataset.url;
+        document.getElementById('fu_candidate_name').textContent = cell.dataset.name;
+        document.getElementById('fu_note').value = '';
+        document.getElementById('fu_next').value = '';
+        document.getElementById('fu_date').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+        fuWaContext = {
+            nama: cell.dataset.name || '',
+            program: cell.dataset.program || '',
+            nama_admin: FU_ADMIN_NAME,
+        };
+
+        const target = document.getElementById('fu_wa_target');
+        target.innerHTML = '';
+
+        [['Calon siswa', cell.dataset.phone], ['Orang tua', cell.dataset.parentPhone]].forEach(([label, phone]) => {
+            if (!phone) return;
+            const option = document.createElement('option');
+            option.value = phone;
+            option.textContent = label + ' (' + phone + ')';
+            target.appendChild(option);
+        });
+
+        if (!target.options.length) {
+            const option = document.createElement('option');
+            option.value = '';
+            option.textContent = 'Nomor WhatsApp belum ada';
+            target.appendChild(option);
+        }
+
+        document.getElementById('fu_wa_template').value = '';
+        fillFollowUpMessage();
+
+        document.getElementById('followUpModalOverlay').classList.add('open');
+    }
+
+    function fillFollowUpMessage() {
+        const id = document.getElementById('fu_wa_template').value;
+        const tpl = FU_TEMPLATES.find(t => String(t.id) === id);
+        let text = tpl ? (tpl.message_body || '') : '';
+
+        Object.entries(fuWaContext).forEach(([key, value]) => {
+            if (value) text = text.split('{' + key + '}').join(value);
+        });
+
+        document.getElementById('fu_wa_message').value = text;
+    }
+
+    function normalizeWaNumber(raw) {
+        let n = String(raw || '').replace(/\D/g, '');
+        if (n.startsWith('0')) n = '62' + n.slice(1);
+        else if (n.startsWith('8')) n = '62' + n;
+        return n;
+    }
+
+    function sendFollowUpWa() {
+        const number = normalizeWaNumber(document.getElementById('fu_wa_target').value);
+        const message = document.getElementById('fu_wa_message').value.trim();
+
+        if (!number) { alert('Nomor WhatsApp belum ada.'); return; }
+        if (!message) { alert('Pesan masih kosong.'); return; }
+        if (/\{[a-z_]+\}/.test(message) && !confirm('Masih ada placeholder yang belum diisi. Tetap kirim?')) return;
+
+        window.open('https://web.whatsapp.com/send?phone=' + number + '&text=' + encodeURIComponent(message), '_blank', 'noopener');
+    }
+
+    function closeFollowUpModal() {
+        document.getElementById('followUpModalOverlay').classList.remove('open');
+    }
+
+    document.getElementById('followUpModalOverlay').addEventListener('click', function (e) {
+        if (e.target === this) closeFollowUpModal();
+    });
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeFollowUpModal();
     });
 
     /* ============================================================

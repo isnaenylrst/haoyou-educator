@@ -27,9 +27,7 @@ return new class extends Migration
             // Informasi laporan
             $table->string('report_type');
             $table->string('report_period');
-
             $table->string('overall_achievement_level', 50)->nullable();
-
             $table->string('file_path')->nullable();
 
             // Status laporan
@@ -38,17 +36,6 @@ return new class extends Migration
                 'Submitted',
                 'Published',
             ])->default('Draft');
-
-            // Tindak lanjut
-            $table->enum('follow_up_status', [
-                'Belum',
-                'Menunggu Jawaban',
-                'Lanjut',
-                'Tidak Lanjut',
-            ])->default('Belum');
-
-            $table->timestamp('followed_up_at')->nullable();
-            $table->text('follow_up_note')->nullable();
 
             // Review Kurikulum
             $table->text('review_note')->nullable();

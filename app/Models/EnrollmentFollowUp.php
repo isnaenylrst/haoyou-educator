@@ -3,10 +3,11 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** Riwayat follow up admin untuk lanjut program (satu baris per kontak). */
 class EnrollmentFollowUp extends Model
 {
+    /** Status riwayat follow up admin. */
     public const STATUSES = [
         'Sudah Dihubungi',
         'Tertarik Lanjut',
@@ -15,12 +16,27 @@ class EnrollmentFollowUp extends Model
         'Tidak Lanjut',
     ];
 
-    protected $fillable = ['enrollment_id', 'status', 'followed_up_at', 'note', 'created_by'];
+    protected $table = 'enrollment_follow_ups';
 
-    protected $casts = ['followed_up_at' => 'date'];
+    protected $fillable = [
+        'enrollment_id',
+        'status',
+        'followed_up_at',
+        'note',
+        'created_by',
+    ];
 
-    public function enrollment()
+    protected $casts = [
+        'followed_up_at' => 'date',
+    ];
+
+    public function enrollment(): BelongsTo
     {
         return $this->belongsTo(ClassEnrollment::class, 'enrollment_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 }

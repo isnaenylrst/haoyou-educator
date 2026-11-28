@@ -10,6 +10,7 @@ use App\Models\ClassModel;
 use App\Models\ClassSchedule;
 use App\Models\ClassSession;
 use App\Models\ConvertDraft;
+use App\Models\FollowUpTemplate;
 use App\Models\PrivatePackage;
 use App\Models\Program;
 use App\Models\ProgramLevel;
@@ -153,13 +154,18 @@ class SiswaController extends Controller
 
         $followUpStatuses = EnrollmentFollowUp::STATUSES;
 
+        // Template pesan WhatsApp untuk follow up siswa (diatur di halaman Template Follow Up)
+        $waTemplates = FollowUpTemplate::where('target', 'siswa')
+            ->orderBy('id')
+            ->get(['id', 'template_name', 'status_trigger', 'message_body']);
+
         $rangeLabel = ($start->isSameMonth($end) && $start->isSameDay($start->copy()->startOfMonth()) && $end->isSameDay($end->copy()->endOfMonth()))
             ? $start->translatedFormat('F Y')
             : $start->translatedFormat('d M Y') . ' – ' . $end->translatedFormat('d M Y');
 
         return view('admin.siswa.siswa', compact(
             'students', 'categories', 'stats', 'attendedMap', 'absentMap', 'heldMap',
-            'latestEnrollmentIds', 'followUps', 'followUpStatuses', 'rangeLabel'
+            'latestEnrollmentIds', 'followUps', 'followUpStatuses', 'waTemplates', 'rangeLabel'
         ));
     }
 
@@ -354,16 +360,16 @@ class SiswaController extends Controller
     /** Simpan catatan admin (kendala siswa). Dikosongkan = catatan dihapus. */
     public function updateNote(Request $request, Student $siswa)
     {
-    $data = $request->validate([
-        'admin_note' => ['nullable', 'string', 'max:1000'],
-    ]);
+        $data = $request->validate([
+            'admin_note' => ['nullable', 'string', 'max:1000'],
+        ]);
 
-    $note = trim($data['admin_note'] ?? '');
+        $note = trim($data['admin_note'] ?? '');
 
-    $siswa->update(['admin_note' => $note !== '' ? $note : null]);
+        $siswa->update(['admin_note' => $note !== '' ? $note : null]);
 
-    return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
-}
+        return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
+    }
 
     /**
      * Admin memberi poin pada tanggal tertentu.

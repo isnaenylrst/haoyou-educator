@@ -9,6 +9,7 @@ use App\Models\CandidateStudentAvailableSchedule;
 use App\Models\PrivatePackage;
 use App\Models\Program;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -139,8 +140,14 @@ class CalonSiswaController extends Controller
             ->orderBy('package_name')
             ->get(['id', 'package_name']);
 
+        // Template pesan WhatsApp untuk follow up calon siswa (diatur di halaman Template Follow Up)
+        $waTemplates = FollowUpTemplate::where('target', 'calon_siswa')
+            ->orderBy('id')
+            ->get(['id', 'template_name', 'message_body']);
+
         return view('admin.calon-siswa.index', compact(
             'candidateStudents',
+            'waTemplates',
             'totalLead',
             'trialToday',
             'konsulToday',
@@ -208,14 +215,7 @@ class CalonSiswaController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $defaultTemplate = FollowUpTemplate::where(
-                'template_name',
-                'Follow Up Lead Dingin'
-            )->first() ?? FollowUpTemplate::first();
-
-            if (!$defaultTemplate) {
-                abort(500, 'Template follow up default tidak ditemukan. Jalankan FollowUpTemplateSeeder terlebih dahulu.');
-            }
+            $defaultTemplate = $this->defaultFollowUpTemplate();
 
             $candidate->followUps()->create([
                 'follow_up_template_id' => $defaultTemplate->id,
@@ -230,6 +230,57 @@ class CalonSiswaController extends Controller
         return redirect()
             ->route('admin.calon-siswa.index')
             ->with('success', 'Lead berhasil ditambahkan.');
+    }
+
+    /**
+     * Template default untuk follow up calon siswa. Kalau "Follow Up Lead Dingin" sudah diubah/dihapus
+     * lewat halaman Template Follow Up, pakai template calon siswa pertama
+     * (template untuk siswa tidak boleh terpakai di sini).
+     */
+    private function defaultFollowUpTemplate(): FollowUpTemplate
+    {
+        $template = FollowUpTemplate::where('template_name', 'Follow Up Lead Dingin')->first()
+            ?? FollowUpTemplate::where('target', 'calon_siswa')->first();
+
+        if (! $template) {
+            abort(500, 'Template follow up default tidak ditemukan. Jalankan FollowUpTemplateSeeder terlebih dahulu.');
+        }
+
+        return $template;
+    }
+
+    /**
+     * Catat follow up calon siswa dari kolom Follow Up di daftar.
+     * Status follow up belum dibuat, jadi sementara memakai 'Pending' (sama dengan follow up pertama saat lead dibuat).
+     */
+    public function storeFollowUp(Request $request, CandidateStudent $candidateStudent)
+    {
+        $data = $request->validate([
+            'followup_date'         => ['nullable', 'date', 'before_or_equal:today'],
+            'next_followup'         => ['nullable', 'date', 'after_or_equal:today'],
+            'note'                  => ['nullable', 'string', 'max:500'],
+            'follow_up_template_id' => [
+                'nullable',
+                Rule::exists('follow_up_templates', 'id')->where('target', 'calon_siswa'),
+            ],
+        ], [
+            'followup_date.before_or_equal' => 'Tanggal follow up tidak boleh di masa depan.',
+            'next_followup.after_or_equal'  => 'Follow up berikutnya tidak boleh sebelum hari ini.',
+        ]);
+
+        $templateId = $data['follow_up_template_id'] ?? $this->defaultFollowUpTemplate()->id;
+        $date       = ! empty($data['followup_date']) ? Carbon::parse($data['followup_date']) : now();
+
+        $candidateStudent->followUps()->create([
+            'follow_up_template_id' => $templateId,
+            'followup_date'         => $date,
+            'followup_method'       => 'Manual',
+            'note'                  => $data['note'] ?? null,
+            'next_followup'         => $data['next_followup'] ?? $date->copy()->addDays(3),
+            'status'                => 'Pending',
+        ]);
+
+        return back()->with('success', "Follow up {$candidateStudent->name} berhasil dicatat.");
     }
 
     /**

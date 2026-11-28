@@ -344,18 +344,28 @@
                         @php
                             $latestEnrollmentId = $latestEnrollmentIds[$student->id] ?? null;
                             $fu = $latestEnrollmentId ? ($followUps[$latestEnrollmentId] ?? null) : null;
-                            $fuBadge = match ($fu?->status) {
-                                'Tertarik Lanjut', 'Akan Bayar' => 'badge-completed',
-                                'Tidak Lanjut'                  => 'badge-cancelled',
-                                null                            => '',
-                                default                         => 'badge-pending',
-                            };
+
+                            // Data untuk pesan WhatsApp di modal follow up
+                            $latestEnr     = $latestEnrollmentId ? $student->enrollments->firstWhere('id', $latestEnrollmentId) : null;
+                            $waProgram     = trim((string) ($latestEnr?->class?->class_name ?? $kelasAktifLabel));
+                            $waProgram     = $waProgram === '-' ? '' : $waProgram;
+                            $waEndDate     = $latestEnr?->class?->end_date
+                                ? \Illuminate\Support\Carbon::parse($latestEnr->class->end_date)->translatedFormat('d M Y')
+                                : '';
+                            $waPhone       = $student->user?->phone ?? $student->candidateStudent?->phone ?? '';
+                            $waParentPhone = $student->candidateStudent?->parent_phone ?? '';
+                            // Warna badge diatur admin di halaman Template Follow Up
+                            $fuBadge = $fu ? ($followUpStatusColors[$fu->status] ?? 'badge-pending') : '';
                         @endphp
                         <td class="fu-cell" style="text-align: center; vertical-align: middle;"
                             @if ($latestEnrollmentId)
                                 data-url="{{ route('admin.siswa.followup', $student) }}"
                                 data-name="{{ $student->name }}"
                                 data-status="{{ $fu?->status }}"
+                                data-program="{{ $waProgram }}"
+                                data-end-date="{{ $waEndDate }}"
+                                data-phone="{{ $waPhone }}"
+                                data-parent-phone="{{ $waParentPhone }}"
                                 onclick="openFollowUpModal(this)"
                                 title="Klik untuk mencatat follow up lanjut program"
                             @endif>
@@ -626,11 +636,38 @@
                     </div>
                 </div>
 
-                <div class="form-section" style="margin-bottom: 0;">
+                <div class="form-section">
                     <div class="form-field full">
                         <label for="fu_note">Catatan</label>
                         <textarea name="note" id="fu_note" rows="4" maxlength="500"
                                   placeholder="Hasil percakapan, kendala, atau rencana lanjut."></textarea>
+                    </div>
+                </div>
+
+                {{-- Pesan WhatsApp dari template (diatur di halaman Template Follow Up) --}}
+                <div class="form-section" style="margin-bottom: 0; border-top: 1px dashed #e5e7eb; padding-top: 14px;">
+                    <div class="form-field full">
+                        <label for="fu_wa_template"><i class="fa-brands fa-whatsapp"></i> Pesan WhatsApp</label>
+                        <select id="fu_wa_template" onchange="fillFollowUpMessage()">
+                            <option value="">- Pilih template -</option>
+                            @foreach ($waTemplates as $tpl)
+                                <option value="{{ $tpl->id }}">{{ $tpl->template_name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div class="form-field full" style="margin-top: 10px;">
+                        <textarea id="fu_wa_message" rows="5" placeholder="Pilih template atau tulis pesan sendiri."></textarea>
+                        <small style="color: #6b7280;">
+                            Placeholder yang belum terisi (mis. nominal, jatuh tempo) diisi manual sebelum dikirim.
+                        </small>
+                    </div>
+
+                    <div class="form-field full" style="margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <select id="fu_wa_target" style="flex: 1; min-width: 180px;"></select>
+                        <button type="button" class="btn btn-secondary" onclick="sendFollowUpWa()">
+                            <i class="fa-brands fa-whatsapp"></i> Kirim via WhatsApp
+                        </button>
                     </div>
                 </div>
             </div>
@@ -818,6 +855,11 @@
         /* ============================================================
         MODAL: FOLLOW UP LANJUT PROGRAM
         ============================================================ */
+        const FU_TEMPLATES = @json($waTemplates);
+        const FU_FIRST_CONTACT = @json(\App\Models\FollowUpTemplate::FIRST_CONTACT);
+        const FU_ADMIN_NAME = @json(auth()->user()->name ?? '');
+        let fuWaContext = {};
+
         function openFollowUpModal(cell) {
             if (!cell.dataset.url) return;
 
@@ -830,7 +872,72 @@
                 document.getElementById('fu_status').value = cell.dataset.status;
             }
 
+            prepareFollowUpWa(cell);
+
             document.getElementById('followUpModalOverlay').classList.add('open');
+        }
+
+        /* Pesan WhatsApp: template dipilih otomatis sesuai status follow up terakhir */
+        function prepareFollowUpWa(cell) {
+            fuWaContext = {
+                nama: cell.dataset.name || '',
+                program: cell.dataset.program || '',
+                tanggal: cell.dataset.endDate || '',
+                nama_admin: FU_ADMIN_NAME,
+            };
+
+            const target = document.getElementById('fu_wa_target');
+            target.innerHTML = '';
+
+            [['Siswa', cell.dataset.phone], ['Orang tua', cell.dataset.parentPhone]].forEach(([label, phone]) => {
+                if (!phone) return;
+                const option = document.createElement('option');
+                option.value = phone;
+                option.textContent = label + ' (' + phone + ')';
+                target.appendChild(option);
+            });
+
+            if (!target.options.length) {
+                const option = document.createElement('option');
+                option.value = '';
+                option.textContent = 'Nomor WhatsApp belum ada';
+                target.appendChild(option);
+            }
+
+            const trigger = cell.dataset.status || FU_FIRST_CONTACT;
+            const match = FU_TEMPLATES.find(t => t.status_trigger === trigger);
+            document.getElementById('fu_wa_template').value = match ? String(match.id) : '';
+            fillFollowUpMessage();
+        }
+
+        function fillFollowUpMessage() {
+            const id = document.getElementById('fu_wa_template').value;
+            const tpl = FU_TEMPLATES.find(t => String(t.id) === id);
+            let text = tpl ? (tpl.message_body || '') : '';
+
+            Object.entries(fuWaContext).forEach(([key, value]) => {
+                if (value) text = text.split('{' + key + '}').join(value);
+            });
+
+            document.getElementById('fu_wa_message').value = text;
+        }
+
+        function normalizeWaNumber(raw) {
+            let n = String(raw || '').replace(/\D/g, '');
+            if (n.startsWith('0')) n = '62' + n.slice(1);
+            else if (n.startsWith('8')) n = '62' + n;
+            return n;
+        }
+
+        function sendFollowUpWa() {
+            const number = normalizeWaNumber(document.getElementById('fu_wa_target').value);
+            const message = document.getElementById('fu_wa_message').value.trim();
+
+            if (!number) { alert('Nomor WhatsApp belum ada.'); return; }
+            if (!message) { alert('Pesan masih kosong.'); return; }
+            if (/\{[a-z_]+\}/.test(message) && !confirm('Masih ada placeholder yang belum diisi. Tetap kirim?')) return;
+
+            window.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener');
         }
 
         function closeFollowUpModal() {

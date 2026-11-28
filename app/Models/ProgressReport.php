@@ -15,13 +15,6 @@ class ProgressReport extends Model
 
     public const SUBMITTED = 'Submitted';
 
-    public const FOLLOW_UPS = [
-        'Belum',
-        'Menunggu Jawaban',
-        'Lanjut',
-        'Tidak Lanjut',
-    ];
-
     protected $fillable = [
         'student_id',
         'teacher_id',
@@ -37,11 +30,8 @@ class ProgressReport extends Model
         'reading_score',
         'writing_score',
 
-        // Publikasi dan follow-up
+        // Publikasi
         'published_at',
-        'follow_up_status',
-        'followed_up_at',
-        'follow_up_note',
 
         // Konten dan review Kurikulum
         'content',
@@ -72,7 +62,6 @@ class ProgressReport extends Model
         'created_at'      => 'datetime',
         'updated_at'      => 'datetime',
         'published_at'    => 'datetime',
-        'followed_up_at'  => 'datetime',
         'content'         => 'array',
         'assessment_data' => 'array',
         'reviewed_at'     => 'datetime',
