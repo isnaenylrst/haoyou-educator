@@ -650,9 +650,14 @@
                     <strong id="detail_time">-</strong>
                 </div>
 
-                <div class="detail-row">
+                <div class="detail-row" id="detail_room_row">
                     <span>Ruangan</span>
                     <strong id="detail_room">-</strong>
+                </div>
+
+                <div class="detail-row" id="detail_hv_row" style="display: none;">
+                    <span>Alamat Home Visit</span>
+                    <strong id="detail_hv" style="white-space: pre-line;">-</strong>
                 </div>
 
                 <div class="detail-row">
@@ -905,6 +910,16 @@
 
         document.getElementById('detail_room').textContent =
             data.room ?? '-';
+
+        // Home Visit bukan ruangan: sembunyikan baris Ruangan, tampilkan alamat siswa
+        document.getElementById('detail_room_row').style.display =
+            data.location_type === 'Home Visit' ? 'none' : '';
+
+        const hvList = Array.isArray(data.home_visit_addresses) ? data.home_visit_addresses : [];
+        document.getElementById('detail_hv_row').style.display = hvList.length ? '' : 'none';
+        document.getElementById('detail_hv').textContent = hvList
+            .map(a => (hvList.length > 1 && a.student ? a.student + ': ' : '') + a.address)
+            .join('\n');
 
         document.getElementById('detail_status').textContent =
             data.status_label ?? '-';

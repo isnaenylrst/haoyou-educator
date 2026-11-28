@@ -56,6 +56,12 @@ class KelasController extends Controller
     /** Ruangan bawaan untuk saran di form kelas dan Ubah Jadwal (Online tidak termasuk). */
     private const BASE_ROOMS = ['Beijing', 'Basement', 'Atas', 'Kaca'];
 
+    /** Mode kelas. Home Visit = guru datang ke rumah murid (tanpa ruangan, tanpa link online); hanya untuk kelas private. */
+    private const MODE_OFFLINE    = 'Offline';
+    private const MODE_ONLINE     = 'Online';
+    private const MODE_HOME_VISIT = 'Home Visit';
+    private const DELIVERY_MODES  = [self::MODE_OFFLINE, self::MODE_ONLINE, self::MODE_HOME_VISIT];
+
     private $roomSuggestionCache = null;
 
     public function __construct(
@@ -92,9 +98,18 @@ class KelasController extends Controller
         // Panel "Ajukan ke Guru" (kelas belum punya guru) / "Ganti Guru" (kelas sudah punya guru)
         [$offerFit, $offerOthers] = $this->offerCandidates($kelas);
 
+        // Alamat Home Visit disimpan per pendaftaran siswa (diisi saat konversi); ditampilkan & bisa dikoreksi di sini
+        $homeVisitEnrollments = $kelas->private_package_id
+            ? $this->homeVisitEnrollments($kelas)->map(fn ($e) => [
+                'id'      => $e->id,
+                'name'    => $e->student->name,
+                'address' => $e->home_visit_address,
+            ])->values()
+            : collect();
+
         return view('admin.kelas.edit', array_merge(
             $this->formLookups(),
-            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers')
+            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers', 'homeVisitEnrollments')
         ));
     }
 
@@ -547,6 +562,11 @@ class KelasController extends Controller
             // Kalau jadwal bentrok (guru/ruang), seluruh transaksi dibatalkan.
             $this->generateSessions($kelas, ! $request->filled('end_date'));
 
+            // Kelas Home Visit: semua pertemuan berlokasi di rumah murid, bukan studio
+            if ($kelas->delivery_mode === self::MODE_HOME_VISIT) {
+                $this->markSessionsHomeVisit($kelas);
+            }
+
             // Ajukan ke guru dalam transaksi yang sama: kalau pengajuannya gagal (mis. tidak ada guru
             // yang dicentang), kelas ikut dibatalkan dan admin diminta memperbaiki pilihannya.
             $mode = $data['offer_mode'] ?? 'none';
@@ -573,7 +593,7 @@ class KelasController extends Controller
         $kelas = ClassModel::findOrFail($id);
 
         // Kelas yang sudah punya pertemuan bertanggal: jadwal mingguan dan tanggal mulai dikunci
-        // (ubah lewat "Ubah Jadwal" di daftar pertemuan kelas). Mode kelas (Offline/Online) tetap
+        // (ubah lewat "Ubah Jadwal" di daftar pertemuan kelas). Mode kelas (Offline/Online/Home Visit) tetap
         // boleh diganti: ruangan jadwal dan pertemuan yang belum berlangsung ikut menyesuaikan.
         $hasSessions    = ClassSession::where('class_id', $kelas->id)->exists();
         $oldMode        = $kelas->delivery_mode;
@@ -595,23 +615,52 @@ class KelasController extends Controller
                 'meeting_platform' => $data['meeting_platform'],
             ])->save();
 
+            // Alamat Home Visit tiap siswa (sudah divalidasi wajib terisi kalau mode Home Visit)
+            foreach ($data['home_visit_addresses'] ?? [] as $enrollmentId => $address) {
+                ClassEnrollment::where('id', $enrollmentId)
+                    ->where('class_id', $kelas->id)
+                    ->update(['home_visit_address' => $address]);
+            }
+
             if (! $hasSessions) {
                 $this->syncSchedules($kelas, $data['schedules']);
             } elseif ($oldMode !== $data['delivery_mode']) {
-                $this->applyDeliveryModeChange($kelas, $data['delivery_mode'], $data['schedules']);
+                $this->applyDeliveryModeChange($kelas, $oldMode, $data['delivery_mode'], $data['schedules']);
             }
         });
 
         return redirect()->route('admin.kelas')->with('success', 'Kelas berhasil diperbarui.');
     }
 
+    /** Pendaftaran siswa di kelas ini yang masih aktif / menunggu kelas, lengkap dengan data siswanya. */
+    private function homeVisitEnrollments(ClassModel $kelas)
+    {
+        return $kelas->enrollments()
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->with('student:id,name')
+            ->get()
+            ->filter(fn ($e) => $e->student)
+            ->values();
+    }
+
     /**
-     * Kelas yang sudah punya pertemuan berganti mode (Offline <-> Online).
-     * - Ruangan jadwal mingguan: Online -> "Online"; Offline -> ruangan yang dipilih admin.
-     * - Pertemuan yang BELUM berlangsung (Scheduled, tanggal hari ini ke depan) ikut menyesuaikan
-     *   ruangan & jenis lokasi. Pertemuan yang sudah berlangsung/dibatalkan dan Home Visit tidak diubah.
+     * Semua pertemuan kelas baru dijadikan Home Visit: lokasi rumah murid, tanpa ruangan.
      */
-    private function applyDeliveryModeChange(ClassModel $kelas, string $newMode, array $schedules): void
+    private function markSessionsHomeVisit(ClassModel $kelas): void
+    {
+        ClassSession::where('class_id', $kelas->id)
+            ->update(['location_type' => 'Home Visit', 'room' => null]);
+    }
+
+    /**
+     * Kelas yang sudah punya pertemuan berganti mode (Offline / Online / Home Visit).
+     * - Ruangan jadwal mingguan: Online -> "Online"; Home Visit -> kosong; Offline -> ruangan yang dipilih admin.
+     * - Pertemuan yang BELUM berlangsung (Scheduled, tanggal hari ini ke depan) ikut menyesuaikan
+     *   ruangan & jenis lokasi. Pertemuan yang sudah berlangsung/dibatalkan tidak diubah.
+     *   Pertemuan yang dijadikan Home Visit per pertemuan (dibayar Rp50.000) tidak diubah, kecuali kelasnya
+     *   sendiri sebelumnya bermode Home Visit (di situ semua pertemuan memang Home Visit).
+     */
+    private function applyDeliveryModeChange(ClassModel $kelas, ?string $oldMode, string $newMode, array $schedules): void
     {
         $roomBySchedule = collect($schedules)
             ->filter(fn ($r) => ! empty($r['id']))
@@ -628,12 +677,17 @@ class KelasController extends Controller
             ->where('kind', 'Regular')
             ->where('status', 'Scheduled')
             ->whereDate('session_date', '>=', today())
-            ->where(fn ($q) => $q->whereNull('location_type')->orWhere('location_type', '!=', 'Home Visit'))
+            ->when(
+                $oldMode !== self::MODE_HOME_VISIT,
+                fn ($q) => $q->where(fn ($w) => $w->whereNull('location_type')->orWhere('location_type', '!=', 'Home Visit'))
+            )
             ->get();
 
         foreach ($upcoming as $session) {
-            if ($newMode === 'Online') {
+            if ($newMode === self::MODE_ONLINE) {
                 $session->forceFill(['room' => 'Online', 'location_type' => 'Online'])->save();
+            } elseif ($newMode === self::MODE_HOME_VISIT) {
+                $session->forceFill(['room' => null, 'location_type' => 'Home Visit'])->save();
             } else {
                 $session->forceFill([
                     'room'          => $roomBySchedule[$session->class_schedule_id] ?? $session->schedule?->room,
@@ -655,17 +709,17 @@ class KelasController extends Controller
         // Kelas yang sudah punya pertemuan: pakai jadwal dan tanggal mulai yang tersimpan (input form
         // diabaikan). Mode kelas boleh berubah. Cek guru di bawah tetap jalan terhadap jadwal yang berlaku.
         if ($kelas && $lockSchedule) {
-            $newMode = in_array($request->input('delivery_mode'), ['Offline', 'Online'], true)
+            $newMode = in_array($request->input('delivery_mode'), self::DELIVERY_MODES, true)
                 ? $request->input('delivery_mode')
                 : $kelas->delivery_mode;
 
-            // Online -> Offline: ruangan tiap jadwal dipilih admin di form (dicocokkan lewat id jadwal).
-            // Selain itu ruangan tetap seperti tersimpan (Offline -> Online dijadikan "Online" di bawah).
+            // Online / Home Visit -> Offline: ruangan tiap jadwal dipilih admin di form (dicocokkan lewat id jadwal).
+            // Selain itu ruangan tetap seperti tersimpan (ke Online dijadikan "Online", ke Home Visit dikosongkan di bawah).
             $postedRooms = collect($request->input('schedules', []))
                 ->filter(fn ($r) => isset($r['id']))
                 ->mapWithKeys(fn ($r) => [(int) $r['id'] => $r['room'] ?? null]);
 
-            $needsRooms = $newMode === 'Offline' && $kelas->delivery_mode === 'Online';
+            $needsRooms = $newMode === self::MODE_OFFLINE && $kelas->delivery_mode !== self::MODE_OFFLINE;
 
             $request->merge([
                 'delivery_mode' => $newMode,
@@ -695,7 +749,7 @@ class KelasController extends Controller
         $data = $request->validate([
             'type'          => ['required', Rule::in(['Reguler', 'Private'])],
             'class_name'    => ['required', 'string', 'max:255'],
-            'delivery_mode' => ['required', Rule::in(['Offline', 'Online'])],
+            'delivery_mode' => ['required', Rule::in(self::DELIVERY_MODES)],
             'capacity'      => ['required', 'integer', 'min:1', 'max:255'],
             'start_date'    => ['required', 'date'],
             'end_date'      => ['nullable', 'date', 'after_or_equal:start_date'],
@@ -720,6 +774,10 @@ class KelasController extends Controller
             'schedules.*.start_time' => ['required', 'date_format:H:i'],
             'schedules.*.end_time'   => ['required', 'date_format:H:i', 'after:schedules.*.start_time'],
             'schedules.*.room'       => ['nullable', 'string', 'max:255'],
+
+            // Alamat Home Visit per pendaftaran (kunci = id pendaftaran); hanya dipakai kalau mode Home Visit
+            'home_visit_addresses'   => ['nullable', 'array'],
+            'home_visit_addresses.*' => ['nullable', 'string', 'max:500'],
         ], [
             'schedules.required'                => 'Tambahkan minimal satu jadwal mingguan.',
             'schedules.min'                     => 'Tambahkan minimal satu jadwal mingguan.',
@@ -753,6 +811,19 @@ class KelasController extends Controller
 
         if (! $package) {
             throw ValidationException::withMessages(['type' => 'Paket kelas tidak ditemukan.']);
+        }
+
+        if ($data['delivery_mode'] === self::MODE_HOME_VISIT && ! $isPrivate) {
+            $errors['delivery_mode'] = 'Mode Home Visit hanya dapat digunakan untuk kelas private.';
+        }
+
+        // Home Visit tidak bisa diaktifkan lewat Edit Kelas pada kelas yang belum Home Visit: Home Visit
+        // dibayar dulu, per pertemuan ("Jadikan Home Visit" di Ubah Jadwal), atau dari convert siswa baru.
+        if ($kelas
+            && $data['delivery_mode'] === self::MODE_HOME_VISIT
+            && $kelas->delivery_mode !== self::MODE_HOME_VISIT
+        ) {
+            $errors['delivery_mode'] = 'Home Visit tidak bisa diaktifkan lewat Edit Kelas. Untuk Home Visit per pertemuan, gunakan "Jadikan Home Visit" di Ubah Jadwal.';
         }
 
         if ($data['capacity'] > $package->max_students) {
@@ -802,10 +873,14 @@ class KelasController extends Controller
         foreach ($data['schedules'] as $i => $row) {
             $row['room'] = isset($row['room']) ? $this->canonicalRoom($row['room']) : null;
 
-            if ($data['delivery_mode'] === 'Online') {
+            if ($data['delivery_mode'] === self::MODE_ONLINE) {
                 $row['room'] = 'Online';
+            } elseif ($data['delivery_mode'] === self::MODE_HOME_VISIT) {
+                // Home Visit: guru datang ke rumah murid, tidak memakai ruangan studio
+                $row['room'] = null;
             } elseif (empty($row['room']) || $row['room'] === 'Online') {
-                $errors["schedules.$i.room"] = 'Pilih ruangan untuk kelas offline.';
+                // Offline: ruangan opsional ("Online" bukan nama ruangan fisik)
+                $row['room'] = null;
             }
             $schedules[] = $row;
         }
@@ -875,6 +950,34 @@ class KelasController extends Controller
             }
         }
 
+        // ---- Home Visit: setiap siswa di kelas wajib punya alamat (diisi saat pendaftaran, bisa dikoreksi di sini) ----
+        $addresses = [];
+
+        if ($kelas && $data['delivery_mode'] === self::MODE_HOME_VISIT) {
+            // Kelas yang baru berganti ke Home Visit: semua siswa wajib punya alamat.
+            // Kelas Home Visit dari convert: hanya pendaftar yang punya alamat. Siswa yang bergabung
+            // tidak ditagih Home Visit dan tidak mengisi alamat, jadi yang kosong dilewati.
+            $becomingHomeVisit = $kelas->delivery_mode !== self::MODE_HOME_VISIT;
+
+            foreach ($this->homeVisitEnrollments($kelas) as $enrollment) {
+                $stored = trim((string) ($enrollment->home_visit_address ?? ''));
+
+                if (! $becomingHomeVisit && $stored === '') {
+                    continue;
+                }
+
+                $address = trim((string) ($data['home_visit_addresses'][$enrollment->id] ?? $stored));
+
+                if ($address === '') {
+                    $errors["home_visit_addresses.{$enrollment->id}"] = "Alamat Home Visit untuk {$enrollment->student->name} wajib diisi.";
+                } else {
+                    $addresses[$enrollment->id] = $address;
+                }
+            }
+        }
+
+        $data['home_visit_addresses'] = $addresses;
+
         if ($errors) {
             throw ValidationException::withMessages($errors);
         }
@@ -886,7 +989,7 @@ class KelasController extends Controller
         $data['end_date'] = $data['end_date'] ?? $this->scheduleSvc->resolveEndDate($package, $data['start_date'], $schedules);
         $data['status'] = $data['status'] ?? 'Open';
 
-        if ($data['delivery_mode'] === 'Offline') {
+        if ($data['delivery_mode'] !== self::MODE_ONLINE) {
             $data['zoom_link'] = null;
             $data['zoom_passcode'] = null;
         } else {

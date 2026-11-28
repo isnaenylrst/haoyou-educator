@@ -521,10 +521,10 @@ class ClassSessionService
             }
 
             if ($type === 'Studio') {
-                if (! $room || $room === 'Online') {
-                    throw ValidationException::withMessages([
-                        'room' => 'Pilih ruangan untuk pertemuan di studio.',
-                    ]);
+                // Ruangan opsional: kosong berarti belum diisi dan bisa diisi nanti.
+                // Bentrok ruangan hanya dicek kalau ruangan diisi (assertRoomFreeOn).
+                if ($room === 'Online') {
+                    $room = null;
                 }
 
                 $this->schedules->assertRoomFreeOn(

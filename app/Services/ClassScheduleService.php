@@ -30,6 +30,9 @@ class ClassScheduleService
 
             if ($mode === 'Online') {
                 $row['room'] = 'Online';
+            } elseif ($mode === 'Home Visit') {
+                // Home Visit: guru ke rumah siswa, tidak memakai ruangan
+                $row['room'] = null;
             } elseif (empty($row['room']) || $row['room'] === 'Online') {
                 if ($roomOptional) {
                     $row['room'] = null;

@@ -157,6 +157,7 @@
                         $isPrivate = ! is_null($kelas->private_package_id);
                         $jadwalUrl = route('admin.jadwal.index', ['class_id' => $kelas->id]);
                         $isOnline  = $kelas->delivery_mode === 'Online';
+                        $isHomeVisit = $kelas->delivery_mode === 'Home Visit';
                     @endphp
                     <tr>
                         <td>
@@ -180,6 +181,9 @@
                                         <div class="cand-sub" style="color: {{ $kelas->zoom_link ? '#16a34a' : '#dc2626' }};">
                                             {{ $kelas->zoom_link ? 'Zoom ✓' : 'Belum ada link kelas' }}
                                         </div>
+                                    @elseif ($isHomeVisit)
+                                        {{-- Home Visit: guru ke rumah murid, tidak memakai ruangan --}}
+                                        <div class="cand-sub" style="color:#2563eb;">Home Visit (guru ke rumah)</div>
                                     @elseif (isset($roomMissing[$kelas->id]))
                                         {{-- Kelas offline yang ruangannya belum diisi (private dari convert); isi lewat Ubah Jadwal --}}
                                         <div class="cand-sub" style="color:#dc2626;">Ruangan belum diisi</div>

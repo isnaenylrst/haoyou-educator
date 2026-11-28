@@ -134,6 +134,12 @@ class JadwalController extends Controller
                     ->with([
                         'programPackage.program',
                         'privatePackage',
+                        // Alamat Home Visit per siswa (hanya yang punya alamat) untuk detail jadwal
+                        'enrollments' => fn ($e) => $e
+                            ->whereNotNull('home_visit_address')
+                            ->where('home_visit_address', '<>', '')
+                            ->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)
+                            ->with('student:id,name'),
                     ])
                     ->withCount([
                         'enrollments as students_count' => fn ($e) =>
@@ -209,6 +215,12 @@ class JadwalController extends Controller
                     ->with([
                         'programPackage.program',
                         'privatePackage',
+                        // Alamat Home Visit per siswa (hanya yang punya alamat) untuk detail jadwal
+                        'enrollments' => fn ($e) => $e
+                            ->whereNotNull('home_visit_address')
+                            ->where('home_visit_address', '<>', '')
+                            ->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)
+                            ->with('student:id,name'),
                     ])
                     ->withCount([
                         'enrollments as students_count' => fn ($e) =>
@@ -509,6 +521,9 @@ class JadwalController extends Controller
                 'room_value' => $schedule->room,
                 'location_type' => null,
                 'delivery_mode' => $kelas->delivery_mode,
+                'home_visit_addresses' => $kelas->delivery_mode === 'Home Visit'
+                    ? $this->homeVisitAddresses($kelas)
+                    : [],
                 'students_count' => $kelas->students_count,
                 'class_id' => $kelas->id,
                 'category' => $this->categoryOf($kelas->class_name, $kind),
@@ -728,6 +743,9 @@ class JadwalController extends Controller
                 'room_value' => $s->room,
                 'location_type' => $s->location_type,
                 'delivery_mode' => $kelas?->delivery_mode,
+                'home_visit_addresses' => $s->location_type === 'Home Visit'
+                    ? $this->homeVisitAddresses($kelas, $s)
+                    : [],
                 'students_count' => $kelas?->students_count,
                 'class_id' => $s->class_id,
                 'category' => $this->categoryOf($kelas?->class_name, $kind),
@@ -967,6 +985,7 @@ class JadwalController extends Controller
         $usedRooms = $allItems->map($roomKeyOf)->unique();
 
         // Kolom khusus hanya muncul kalau minggu ini ada pertemuan di dalamnya
+        // (kecuali Home Visit, lihat di bawah)
         $usedSpecial = array_values(array_filter(
             self::SPECIAL_COLUMNS,
             fn ($column) => $usedRooms->contains($column)
@@ -984,7 +1003,10 @@ class JadwalController extends Controller
 
             $roomColumns = [...$roomColumns, ...$usedSpecial];
         } else {
-            $roomColumns = [...$knownRooms, ...$usedSpecial];
+            // Kolom Home Visit selalu tampil di tampilan umum, walau minggu ini belum ada pertemuannya
+            $specialColumns = array_values(array_unique([...$usedSpecial, self::HOME_VISIT_ROOM]));
+
+            $roomColumns = [...$knownRooms, ...$specialColumns];
         }
 
         $roomColumns = $this->orderRoomColumns($roomColumns ?: [self::OTHER_ROOM]);
@@ -1246,6 +1268,26 @@ class JadwalController extends Controller
         uasort($extra, 'strnatcasecmp');
 
         return $this->orderRoomColumns(array_values($rooms + $extra));
+    }
+
+    /** Alamat Home Visit per siswa untuk detail jadwal (bukan ruangan). */
+    private function homeVisitAddresses(?ClassModel $kelas, ?ClassSession $session = null): array
+    {
+        $own = $session?->enrollment;
+
+        if ($own && filled($own->home_visit_address)) {
+            return [['student' => $own->student?->name, 'address' => trim($own->home_visit_address)]];
+        }
+
+        if (! $kelas) {
+            return [];
+        }
+
+        return $kelas->enrollments
+            ->filter(fn ($e) => filled($e->home_visit_address))
+            ->map(fn ($e) => ['student' => $e->student?->name, 'address' => trim($e->home_visit_address)])
+            ->values()
+            ->all();
     }
 
     /**

@@ -237,9 +237,9 @@ class ConvertController extends Controller
                 $validated['offer_teacher_ids']
             );
         } elseif ($needsNewClass) {
-            // Mode "Home Visit": pertemuan dibuat sebagai Home Visit (tanpa ruangan, dibayar di step 2).
-            // Kelasnya tersimpan sebagai Offline, jadi pertemuan yang nanti ditambahkan atau dipindah
-            // ke kantor memakai studio, bukan home visit gratis.
+            // Mode "Home Visit" disimpan apa adanya di classes.delivery_mode. Pertemuan awal dibuat sebagai
+            // Home Visit (tanpa ruangan, dibayar di step 2); pertemuan yang ditambahkan belakangan tetap
+            // berlokasi Studio, jadi tidak ada home visit gratis.
             $homeVisit = $validated['delivery_mode'] === 'Home Visit';
             $validated['home_visit'] = $homeVisit;
 
@@ -247,12 +247,11 @@ class ConvertController extends Controller
             // dikosongkan di sini, diisi nanti lewat Ubah Jadwal (kelas diberi peringatan "ruangan belum diisi").
             $validated['schedules'] = $this->classes->normalizeSchedules(
                 $validated['schedules'],
-                $homeVisit ? 'Offline' : $validated['delivery_mode'],
+                $validated['delivery_mode'],
                 true
             );
 
             if ($homeVisit) {
-                $validated['delivery_mode'] = 'Offline';
                 $validated['home_visit_address'] = trim((string) $validated['home_visit_address']);
             } else {
                 unset($validated['home_visit_address']);

@@ -99,6 +99,7 @@
                             <select name="delivery_mode" id="edit_delivery_mode" required onchange="syncRooms('edit')">
                                 <option value="Offline">Offline</option>
                                 <option value="Online">Online</option>
+                                <option value="Home Visit">Home Visit (khusus private; per pertemuan lewat Ubah Jadwal)</option>
                             </select>
                             <span class="form-hint" id="edit_mode_hint"></span>
                         </div>
@@ -147,6 +148,26 @@
                             <div class="form-hint zoom-hint">
                                 Link ini akan muncul sebagai tombol di dashboard siswa. Kalau Zoom bermasalah, ganti platform lalu isi link Google Meet atau Discord.
                             </div>
+                        </div>
+
+                        {{-- ALAMAT HOME VISIT (hanya tampil saat mode Home Visit). Alamat diisi saat pendaftaran siswa; di sini bisa dikoreksi --}}
+                        <div class="form-field full" id="edit_hv_address_wrap" style="display: none;">
+                            <label>Alamat Home Visit *</label>
+                            @forelse ($homeVisitEnrollments as $hv)
+                                <div style="margin-bottom: 8px;">
+                                    <div class="form-hint" style="margin-bottom: 2px;">{{ $hv['name'] }}</div>
+                                    @if (filled($hv['address']) || $kelas->delivery_mode !== 'Home Visit')
+                                        <textarea name="home_visit_addresses[{{ $hv['id'] }}]" rows="2" maxlength="500"
+                                                  placeholder="Alamat lengkap rumah siswa tempat guru mengajar"
+                                                  disabled>{{ old('home_visit_addresses.' . $hv['id'], $hv['address']) }}</textarea>
+                                    @else
+                                        <div class="form-hint">Bergabung ke kelas ini: tidak ditagih Home Visit dan tidak punya alamat sendiri.</div>
+                                    @endif
+                                </div>
+                            @empty
+                                <span class="form-hint">Belum ada siswa di kelas ini. Alamat diisi saat pendaftaran siswa.</span>
+                            @endforelse
+                            <span class="form-hint">Alamat ini tercetak di invoice tagihan.</span>
                         </div>
                     </div>
                 </div>
@@ -472,6 +493,16 @@ const MEETING_PLATFORMS = {
         setControlsDisabled(regular, isPrivate);
         setControlsDisabled(priv, ! isPrivate);
 
+        // Mode Home Visit hanya untuk kelas private
+        const modeSelect = document.getElementById(prefix + '_delivery_mode');
+        const hvOption   = modeSelect ? modeSelect.querySelector('option[value="Home Visit"]') : null;
+        if (hvOption) {
+            // Home Visit hanya bisa dipilih kalau kelas memang sudah Home Visit (dari convert).
+            // Home Visit per pertemuan dibayar lewat "Jadikan Home Visit" di Ubah Jadwal.
+            hvOption.disabled = ! isPrivate || KELAS.delivery_mode !== 'Home Visit';
+            if (! isPrivate && modeSelect.value === 'Home Visit') modeSelect.value = 'Offline';
+        }
+
         // Saat edit, paket selalu terkunci
         if (prefix === 'edit') {
             document.getElementById('edit_program_package_id').disabled = true;
@@ -479,6 +510,7 @@ const MEETING_PLATFORMS = {
         }
 
         onPackageChange(prefix, true);
+        if (typeof syncRooms === 'function') syncRooms(prefix);
     }
 
     // Saat paket berubah: batasi kapasitas, filter level sesuai program, isi otomatis level HSK
@@ -536,17 +568,20 @@ const MEETING_PLATFORMS = {
         document.getElementById(prefix + '_zoom_passcode').disabled = ! (online && cfg.passcode);
     }
 
-    // Ruangan hanya untuk Offline, field link online hanya untuk Online
+    // Ruangan hanya untuk Offline (Online & Home Visit tanpa ruangan), field link online hanya untuk Online
     function syncRooms(prefix) {
-        const online = document.getElementById(prefix + '_delivery_mode').value === 'Online';
+        const mode      = document.getElementById(prefix + '_delivery_mode').value;
+        const online    = mode === 'Online';
+        const homeVisit = mode === 'Home Visit';
+        const noRoom    = online || homeVisit;
 
-        // Kelas yang sudah punya pertemuan: jadwal terkunci, KECUALI ruangan saat berganti Online -> Offline
-        // (admin wajib memilih ruangan fisik). Offline -> Online: ruangan otomatis "Online".
+        // Kelas yang sudah punya pertemuan: jadwal terkunci, KECUALI ruangan saat berganti dari Online / Home Visit -> Offline
+        // (admin wajib memilih ruangan fisik). Ke Online: ruangan otomatis "Online". Ke Home Visit: ruangan dikosongkan.
         const locked = typeof HAS_SESSIONS !== 'undefined' && HAS_SESSIONS;
-        const needsRooms = locked && ! online && KELAS.delivery_mode === 'Online';
+        const needsRooms = locked && mode === 'Offline' && KELAS.delivery_mode !== 'Offline';
 
         document.querySelectorAll('#' + prefix + '_schedule_rows .room-field').forEach(el => {
-            el.style.display = online ? 'none' : '';
+            el.style.display = noRoom ? 'none' : '';
 
             if (locked) {
                 el.querySelectorAll('select, button').forEach(c => { c.disabled = ! needsRooms; });
@@ -558,12 +593,21 @@ const MEETING_PLATFORMS = {
         const hint = document.getElementById(prefix + '_mode_hint');
         if (hint && locked) {
             if (needsRooms) {
-                hint.textContent = 'Berganti ke Offline: pilih ruangan untuk tiap jadwal di bawah. Pertemuan yang belum berlangsung akan dipindah ke ruangan itu.';
+                hint.textContent = 'Berganti ke Offline: ruangan tiap jadwal di bawah boleh dikosongkan. Kalau diisi, pertemuan yang belum berlangsung dipindah ke ruangan itu.';
             } else if (online && KELAS.delivery_mode !== 'Online') {
                 hint.textContent = 'Berganti ke Online: ruangan dikosongkan dan pertemuan yang belum berlangsung memakai link online. Link bisa diisi di bawah.';
+            } else if (homeVisit && KELAS.delivery_mode !== 'Home Visit') {
+                hint.textContent = 'Berganti ke Home Visit: ruangan dikosongkan dan pertemuan yang belum berlangsung dijadikan Home Visit (guru ke rumah murid).';
             } else {
-                hint.textContent = 'Mode bisa diganti. Pertemuan yang sudah berlangsung dan Home Visit tidak berubah.';
+                hint.textContent = 'Mode bisa diganti. Pertemuan yang sudah berlangsung tidak berubah.';
             }
+        }
+
+        // Alamat Home Visit: hanya untuk mode Home Visit (yang disembunyikan tidak ikut tervalidasi/terkirim)
+        const hvWrap = document.getElementById(prefix + '_hv_address_wrap');
+        if (hvWrap) {
+            hvWrap.style.display = homeVisit ? '' : 'none';
+            hvWrap.querySelectorAll('textarea').forEach(t => { t.disabled = ! homeVisit; t.required = homeVisit; });
         }
 
         const zoom = document.getElementById(prefix + '_zoom_fields');
@@ -786,7 +830,7 @@ const MEETING_PLATFORMS = {
     };
 
     function lockSchedule() {
-        // Mode kelas (edit_delivery_mode) sengaja TIDAK dikunci: boleh diganti Offline <-> Online
+        // Mode kelas (edit_delivery_mode) sengaja TIDAK dikunci: boleh diganti Offline / Online / Home Visit
         ['edit_start_date', 'edit_end_date'].forEach(id => {
             document.getElementById(id).disabled = true;
         });

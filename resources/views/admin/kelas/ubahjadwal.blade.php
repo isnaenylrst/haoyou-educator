@@ -163,7 +163,7 @@
 
                     <div class="form-field full" id="rs_room_field">
                         <label>Ruangan</label>
-                        <input type="text" id="rs_room" list="rs_room_list" placeholder="Pilih atau ketik nama ruangan">
+                        <input type="text" id="rs_room" list="rs_room_list" placeholder="Pilih atau ketik nama ruangan (boleh kosong)">
                         <datalist id="rs_room_list"></datalist>
                     </div>
 
@@ -858,11 +858,8 @@
             }
 
             if (loc === 'Studio') {
-                if (! room) {
-                    showRescheduleError(['Pilih ruangan untuk pertemuan di kantor.']);
-                    return;
-                }
-                form.append('room', room);
+                // Ruangan opsional: kosong = belum diisi, bisa diisi nanti
+                form.append('room', room || '');
             }
         }
 
