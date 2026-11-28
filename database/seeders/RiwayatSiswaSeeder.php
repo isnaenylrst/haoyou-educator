@@ -246,7 +246,6 @@ class RiwayatSiswaSeeder extends Seeder
     {
         $data = [
             ['S001', 'Kenneth', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-15', '2026-12-03'],
-            ['S002', 'Ibrahim', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Termin', '2026-08-05', '2026-10-24'],
             ['S003', 'Sebastian', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-25', '2026-12-16'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
             ['S004', 'Danu', 'reguler', 'Hudie', '2D', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-07-29', '2026-10-15'],
             ['S005', 'Safri', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-11-16', '2027-02-08'],
@@ -259,106 +258,101 @@ class RiwayatSiswaSeeder extends Seeder
             ['S012', 'Taruna Patria', 'private', '', '', '', '', 'VIP', '4', 'Online', 'Lunas', '2026-11-05', '2026-11-26'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
             ['S013', 'Samantha', 'reguler', 'Hudie', '2D', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-07-29', '2026-10-14'],
             ['S014', 'Utsman', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-10-16', '2026-11-06'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
-            ['S015', 'Gwen', 'reguler', 'Maochong', '2B', 'Anak', '1x', '', '', 'Offline', 'Lunas', '2026-07-31', '2026-10-19'],
-            ['S016', 'Sharon', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-02', '2026-11-23'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
-            ['S017', 'Agnes Wibowo', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-04', '2026-12-05'],
+            ['S016', 'Sharon', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-02', '2026-11-23'],  // kolom PAKETAN 'Regular 12x Pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x); nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
+            ['S017', 'Agnes Wibowo', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-04', '2026-12-05'],
             ['S018', 'Tiffanny', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-23', '2027-01-24'],
             ['S019', 'Adinda', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Termin', '2026-11-04', '2027-01-27'],
             ['S020', 'Ayline', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Termin', '2026-11-04', '2027-01-27'],
             ['S021', 'Axel', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Termin', '2026-11-04', '2027-01-27'],
-            ['S022', 'Kayla', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-10-16', '2026-11-13'],
-            ['S023', 'Embun', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-10', '2026-11-26'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
+            ['S022', 'Kayla', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-10-16', '2026-11-13'],  // kolom PAKETAN 'HSK 3 48x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
+            ['S023', 'Embun', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-10', '2026-11-26'],
             ['S024', 'Shintya', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-10', '2026-12-01'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
-            ['S025', 'Ken', 'reguler', 'Feixiang', '1D', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-11-04', '2027-01-20'],
-            ['S026', 'Hana', 'reguler', 'Feixiang', '1C', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-11-09', '2027-02-02'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
+            ['S025', 'Ken', 'reguler', 'Feixiang', '1D', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-11-04', '2027-01-20'],  // frekuensi tidak jelas dari PAKETAN 'Private Class 4x pertemuan'; pakai nilai seeder sebelumnya (1x)
+            ['S026', 'Hana', 'reguler', 'Feixiang', '1C', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-11-09', '2027-02-02'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S027', 'Nabila', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-09-22', '2026-12-10'],
             ['S028', 'Alexa', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-09-23', '2026-12-10'],
-            ['S029', 'Arif', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-08-14', '2026-10-26'],
-            ['S030', 'Jovita', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-15', '2026-12-03'],
+            ['S030', 'Jovita', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-15', '2026-12-03'],  // frekuensi tidak jelas dari PAKETAN 'HSK 3 48x pertemuan'; pakai nilai seeder sebelumnya (2x)
             ['S031', 'Michiko', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-15', '2026-12-03'],
             ['S032', 'Rera', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-07', '2026-12-26'],
-            ['S033', 'Arum', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
+            ['S033', 'Arum', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
             ['S034', 'Kim Wijaya', 'reguler', 'Jianer', '1B', 'Anak', '2x', '', '', 'Offline', 'Lunas', '2026-11-04', '2027-02-05'],
-            ['S035', 'Syarif', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-20'],
+            ['S035', 'Syarif', 'reguler', 'Hudie', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-20'],
             ['S036', 'Syafiq', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-20'],
             ['S037', 'Diego', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-23'],
             ['S038', 'M. Bagas', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-11-16', '2027-02-08'],
             ['S039', 'Abiyoga', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-24'],
             ['S040', 'Cheryl', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-09-22', '2026-12-10'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S041', 'Nanda', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-09-22', '2026-12-10'],
-            ['S042', 'Olivia', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Online', 'Lunas', '2026-11-12', '2027-02-11'],
-            ['S043', 'Alexa Hudie', 'reguler', 'Hudie', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-07-30', '2026-11-14'],
-            ['S044', 'Yulia', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-24'],
-            ['S045', 'Darren', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-09', '2026-11-30'],
-            ['S046', 'Saina', 'reguler', 'Hudie', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-19'],
+            ['S042', 'Olivia', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-12', '2027-02-11'],
+            ['S043', 'Alexa Hudie', 'reguler', 'Hudie', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-07-30', '2026-11-14'],
+            ['S044', 'Yulia', 'reguler', 'Feixiang', '1B', 'Dewasa', '2x', '', '', 'Online', 'Lunas', '2026-10-06', '2026-12-24'],
+            ['S045', 'Darren', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-09', '2026-11-30'],  // kolom PAKETAN 'Reguler Class 12x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
+            ['S046', 'Saina', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-19'],
             ['S047', 'Arya', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-24'],
-            ['S048', 'Phoenix', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-21'],
-            ['S049', 'Raphael', 'reguler', 'Jianer', '1B', 'Anak', '2x', '', '', 'Offline', 'Lunas', '2026-11-03', '2027-02-05'],
-            ['S050', 'Andrew', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-26', '2026-11-16'],
-            ['S051', 'Betrand', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-26', '2026-11-16'],
+            ['S048', 'Phoenix', 'reguler', 'Hudie', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-21'],
+            ['S049', 'Raphael', 'reguler', 'Jianer', '1B', 'Anak', '2x', '', '', 'Offline', 'Lunas', '2026-11-03', '2027-02-05'],  // frekuensi tidak jelas dari PAKETAN 'HSK 2 22x pertemuan'; pakai nilai seeder sebelumnya (2x)
+            ['S050', 'Andrew', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-23', '2026-12-14'],  // kolom PAKETAN 'Reguler Class 24x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
+            ['S051', 'Betrand', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-23', '2026-12-14'],  // kolom PAKETAN 'Reguler Class 24x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
             ['S052', 'Nisrina', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-09-22', '2026-12-10'],
-            ['S053', 'Gabby', 'reguler', 'Jianer', '1A', 'Anak', '1x', '', '', 'Offline', 'Lunas', '2026-09-19', '2026-12-05'],
-            ['S054', 'Valdy', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-08-03', '2026-10-26'],
+            ['S053', 'Gabby', 'reguler', 'Jianer', '1A', 'Anak', '1x', '', '', 'Offline', 'Lunas', '2026-09-19', '2026-12-05'],  // frekuensi tidak jelas dari PAKETAN 'Private Exclusive 4x Pertemuan'; pakai nilai seeder sebelumnya (1x)
             ['S055', 'Jesslyn', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-21'],
             ['S056', 'Bryan', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-24'],
-            ['S057', 'Airlangga', 'reguler', 'Hudie', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-24', '2026-11-09'],
-            ['S058', 'Lily', 'reguler', 'Hudie', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-19'],
+            ['S057', 'Airlangga', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-11-30', '2027-02-15'],
+            ['S058', 'Lily', 'reguler', 'Hudie', '1B', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-19'],
             ['S059', 'Bara', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-24'],
-            ['S060', 'Adrian', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
+            ['S060', 'Adrian', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],  // kolom PAKETAN 'Reguler Class 12x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
             ['S061', 'Sandrica', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-20', '2027-01-19'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-19 -> 2027-01-19
             ['S062', 'Lionel', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-09-23', '2026-12-10'],
             ['S063', 'Lulus', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-08-10', '2026-11-02'],  // tanggal teks '10 Agsutus 2026' dibaca otomatis
             ['S064', 'Josephine', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-27', '2027-01-19'],
-            ['S065', 'Zahra Aulia', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
-            ['S066', 'Renata/Tata', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-10', '2026-12-01'],
-            ['S067', 'Elena', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-10', '2026-12-01'],
+            ['S065', 'Zahra Aulia', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],  // frekuensi tidak jelas dari PAKETAN 'HSK 3 48x pertemuan'; pakai nilai seeder sebelumnya (1x)
+            ['S066', 'Renata/Tata', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-10', '2026-12-01'],  // kolom PAKETAN 'HSK 2 24x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
+            ['S067', 'Elena', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-10', '2026-12-01'],  // kolom PAKETAN 'HSK 2 22x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
             ['S068', 'Ary', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-20', '2027-01-05'],
-            ['S069', 'Theophilus', 'reguler', 'Feixiang', '1D', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-11-04', '2027-01-25'],
+            ['S069', 'Theophilus', 'reguler', 'Feixiang', '1D', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-11-04', '2027-01-25'],  // frekuensi tidak jelas dari PAKETAN 'Private Exclusive 4x pertemuan'; pakai nilai seeder sebelumnya (2x)
             ['S070', 'Hana', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-23', '2027-01-24'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S071', 'Hafla', 'reguler', 'Jianer', '1A', 'Anak', '1x', '', '', 'Offline', 'Lunas', '2026-09-19', '2026-12-05'],
             ['S072', 'Kaira', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-23', '2027-01-24'],
             ['S073', 'Keyzia', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-24'],
-            ['S074', 'Anisa', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
-            ['S075', 'Icha', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
+            ['S074', 'Anisa', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
+            ['S075', 'Icha', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-08-11', '2026-11-03'],
             ['S076', 'Uja', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-10-20', '2027-01-19'],
             ['S077', 'Nathaniel', 'reguler', 'Feixiang', '1C', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-11-09', '2027-02-02'],
-            ['S078', 'Khanza', 'reguler', 'Hudie', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-12-05', '2027-02-20'],
+            ['S078', 'Khanza', 'reguler', 'Hudie', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-11-30', '2027-02-20'],
             ['S079', 'Keyko', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-20', '2026-12-28'],
-            ['S080', 'Aisyah Azzahra', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-08-22', '2026-10-31'],
-            ['S081', 'Ghania', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-10-29', '2026-11-21'],  // paket tertulis 'Private (Class)' tanpa VIP/Exclusive, dianggap VIP
+            ['S080', 'Aisyah Azzahra', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-08-22', '2026-10-31'],
+            ['S081', 'Ghania', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-10-29', '2026-11-21'],  // kolom PAKETAN 'Reguler Class 24x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
             ['S082', 'Riza', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-25', '2026-11-17'],
             ['S083', 'Alicia', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-25', '2026-11-17'],
             ['S084', 'Evi', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-25', '2026-11-17'],
-            ['S085', 'Sarah', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],
-            ['S086', 'Abel', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],
+            ['S085', 'Sarah', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
+            ['S086', 'Abel', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-11', '2026-12-02'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
             ['S087', 'Lissa', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-06', '2027-02-01'],
             ['S088', 'Marcia', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-06', '2027-02-01'],
-            ['S089', 'Afif', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-03', '2026-11-24'],
+            ['S089', 'Afif', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-03', '2026-11-24'],
             ['S090', 'Patrick', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-21'],
             ['S091', 'Clement', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-03', '2026-11-21'],
-            ['S092', 'Tania', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Online', 'Lunas', '2026-09-10', '2026-10-30'],
+            ['S092', 'Tania', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-10', '2026-10-30'],
             ['S093', 'Ferdy', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-07', '2026-11-27'],
             ['S094', 'Justin', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-07', '2026-11-27'],
-            ['S095', 'Neola', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-06', '2027-02-01'],
+            ['S095', 'Neola', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Online', 'Lunas', '2026-11-06', '2027-02-01'],
             ['S096', 'Gaby', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-06', '2027-02-01'],
-            ['S097', 'Farah', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-10-17', '2026-11-14'],
+            ['S097', 'Farah', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-10-17', '2026-11-14'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
             ['S098', 'Yeni', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-06', '2027-02-01'],
-            ['S099', 'Nana', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-04', '2026-10-27'],
             ['S101', 'Farhan', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-21', '2026-11-11'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S102', 'Lintang', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-25', '2026-11-17'],
-            ['S103', 'Danisha', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-07'],
-            ['S104', 'Daus', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-10', '2026-11-21'],
-            ['S105', 'Azwa', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Online', 'Lunas', '2026-11-12', '2027-02-11'],
+            ['S103', 'Danisha', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-07'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
+            ['S104', 'Daus', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-10', '2026-11-21'],  // frekuensi tidak jelas dari PAKETAN ''; pakai nilai seeder sebelumnya (2x)
+            ['S105', 'Azwa', 'reguler', 'HSK Class', 'HSK 2', '', '', '', '', 'Offline', 'Lunas', '2026-11-12', '2027-02-11'],
             ['S106', 'Aulia', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-25', '2026-11-17'],
-            ['S107', 'Daven', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-09-23', '2026-10-09'],
             ['S108', 'Adzhar', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-21', '2026-11-11'],
             ['S109', 'Angellica', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-21', '2026-11-11'],
-            ['S110', 'Evan', 'reguler', 'Hudie', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-09-12', '2026-11-14'],
-            ['S111', 'Luthfi', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-15', '2026-11-30'],
+            ['S110', 'Evan', 'reguler', 'Hudie', '1A', 'Dewasa', '2x', '', '', 'Online', 'Lunas', '2026-09-12', '2026-11-14'],
+            ['S111', 'Luthfi', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-15', '2026-11-30'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
             ['S112', 'Vania', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-21', '2026-11-11'],
-            ['S113', 'Serena', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-04'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-04 -> 2027-01-04
-            ['S114', 'Tanisha', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-09-20', '2026-11-01'],
-            ['S115', 'Fazila', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-09-20', '2026-11-01'],
+            ['S113', 'Serena', 'reguler', 'Feixiang', '1A', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-04'],  // frekuensi tidak jelas dari PAKETAN 'HSK 1 16x pertemuan'; pakai nilai seeder sebelumnya (1x); tahun pertemuan terakhir diperbaiki otomatis 2026-01-04 -> 2027-01-04
+            ['S114', 'Tanisha', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-09-20', '2026-11-01'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
+            ['S115', 'Fazila', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-09-20', '2026-11-01'],  // kolom PAKETAN 'Reguler Class 19x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
             ['S116', 'Michael', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-09-21', '2026-11-11'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S117', 'Fedora', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-10-02', '2026-12-19'],
             ['S118', 'Diffa', 'reguler', 'HSK Class', 'HSK 3', '', '', '', '', 'Offline', 'Lunas', '2026-10-02', '2026-12-19'],
@@ -366,22 +360,22 @@ class RiwayatSiswaSeeder extends Seeder
             ['S120', 'Sharon', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-07', '2026-11-27'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S121', 'Ahmad', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-07', '2026-11-27'],
             ['S122', 'Rani', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-03'],
-            ['S123', 'Cheryl', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
-            ['S124', 'Claudia', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],
-            ['S125', 'Yara', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],
+            ['S123', 'Cheryl', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],  // kolom PAKETAN 'HSK 3 48x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x); nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
+            ['S124', 'Claudia', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
+            ['S125', 'Yara', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-11-12', '2026-12-03'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
             ['S126', 'Nita', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-03'],
             ['S127', 'Fiqah', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-03'],
-            ['S128', 'Geo', 'reguler', 'Feixiang', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-22'],
-            ['S129', 'Jennifer', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
+            ['S128', 'Geo', 'reguler', 'Feixiang', '1B', 'Dewasa', '1x', '', '', 'Offline', 'Lunas', '2026-10-06', '2026-12-22'],  // frekuensi tidak jelas dari PAKETAN 'Private Exclusive 4x pertemuan'; pakai nilai seeder sebelumnya (1x)
+            ['S129', 'Jennifer', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // frekuensi tidak jelas dari PAKETAN 'Private Exclusive 4x pertemuan'; pakai nilai seeder sebelumnya (2x); tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
             ['S130', 'Zain', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-10-13', '2026-12-03'],
-            ['S131', 'Carmen Ashley', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-13', '2026-12-04'],
-            ['S132', 'Odellia', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
-            ['S133', 'Steven', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-29', '2026-11-19'],
-            ['S134', 'Michael', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-29', '2026-11-19'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
-            ['S135', 'Runna', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-07'],
-            ['S136', 'Marcell', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
+            ['S131', 'Carmen Ashley', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-13', '2026-12-04'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
+            ['S132', 'Odellia', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // frekuensi tidak jelas dari PAKETAN 'HSK 1 16x pertemuan'; pakai nilai seeder sebelumnya (2x); tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
+            ['S133', 'Steven', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-29', '2026-11-19'],  // kolom PAKETAN 'Reguler Class 12x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x)
+            ['S134', 'Michael', 'private', '', '', '', '', 'Exclusive', '4', 'Offline', 'Lunas', '2026-10-29', '2026-11-19'],  // kolom PAKETAN 'Reguler Class 24x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 4x); nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
+            ['S135', 'Runna', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-11', '2026-12-07'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x)
+            ['S136', 'Marcell', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-19', '2027-01-05'],  // frekuensi tidak jelas dari PAKETAN 'Private VIP 4x pertemuan'; pakai nilai seeder sebelumnya (2x); tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
             ['S137', 'Kezia', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-05', '2026-12-30'],  // tanggal teks '5 Noveber 2026' dibaca otomatis
-            ['S138', 'Dirga', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-26', '2027-01-05'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
+            ['S138', 'Dirga', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-26', '2027-01-05'],  // frekuensi tidak jelas dari PAKETAN 'Private Exclusive 4x pertemuan'; pakai nilai seeder sebelumnya (2x); tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
             ['S139', 'Karina', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-05', '2026-12-30'],  // tanggal teks '5 Noveber 2026' dibaca otomatis
             ['S140', 'Julia', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-05', '2026-12-30'],
             ['S141', 'Cherin', 'reguler', 'Feixiang', '1A', 'Dewasa', '2x', '', '', 'Offline', 'Lunas', '2026-10-26', '2027-01-05'],  // tahun pertemuan terakhir diperbaiki otomatis 2026-01-05 -> 2027-01-05
@@ -390,13 +384,13 @@ class RiwayatSiswaSeeder extends Seeder
             ['S144', 'Jona', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-05', '2026-12-30'],
             ['S145', 'Sekar', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-02', '2026-12-28'],
             ['S146', 'Gusti', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-02', '2026-12-28'],
-            ['S147', 'Farhan', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-03', '2026-11-26'],  // nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
+            ['S147', 'Farhan', 'private', '', '', '', '', 'VIP', '8', 'Offline', 'Lunas', '2026-11-03', '2026-11-26'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 8x); nama kembar: jika orang yang sama dengan baris lain, samakan kode_siswa
             ['S148', 'Fanny', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-02', '2026-12-28'],
-            ['S149', 'Rida', 'private', '', '', '', '', 'Exclusive', '8', 'Offline', 'Lunas', '2026-11-10', '2026-12-02'],
-            ['S150', 'Jose', 'private', '', '', '', '', 'Exclusive', '8', 'Offline', 'Lunas', '2026-11-10', '2026-12-02'],
-            ['S151', 'Jessica', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-13', '2026-12-04'],
+            ['S149', 'Rida', 'private', '', '', '', '', 'Exclusive', '8', 'Offline', 'Lunas', '2026-11-10', '2026-12-02'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 8x)
+            ['S150', 'Jose', 'private', '', '', '', '', 'Exclusive', '8', 'Offline', 'Lunas', '2026-11-10', '2026-12-02'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (Exclusive 8x)
+            ['S151', 'Jessica', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-13', '2026-12-04'],  // kolom PAKETAN 'HSK 1 16x pertemuan' tidak menunjukkan paket private; pakai nilai seeder sebelumnya (VIP 4x)
             ['S153', 'Reci', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-02', '2026-12-28'],
-            ['S154', 'Aidar', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-10', '2026-11-14'],
+            ['S154', 'Aidar', 'private', '', '', '', '', 'Exclusive', '8', 'Offline', 'Lunas', '2026-11-10', '2026-11-14'],
             ['S155', 'Riva', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-21', '2026-12-12'],
             ['S156', 'Alisya', 'reguler', 'HSK Class', 'HSK 1', '', '', '', '', 'Offline', 'Lunas', '2026-11-16', '2026-12-28'],
             ['S158', 'Alfatih', 'private', '', '', '', '', 'VIP', '4', 'Offline', 'Lunas', '2026-11-27', '2026-12-18'],
