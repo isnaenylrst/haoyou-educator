@@ -1,9 +1,17 @@
 @extends('admin.app')
 
-@section('title', 'Calon Siswa | CRM')
+@section('title', 'Siswa | Akademik')
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <style>
+        a.stat-card { display:block; text-decoration:none; color:inherit; cursor:pointer; transition:transform .12s, box-shadow .12s; }
+        a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card.is-active {transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+        .date-field { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:#6b7280; }
+        .fu-cell { cursor:pointer; }
+        .fu-date { font-size:12px; color:#6b7280; margin-top:2px; }
+    </style>
 @endpush
 
 @section('content')
@@ -25,42 +33,55 @@
     </div>
 
     {{-- ========================= STATISTIK ========================= --}}
+    @php
+        // Klik kartu = filter; klik lagi pada kartu yang sama = lepas filter
+        $cardUrl = fn (array $params) => route('admin.siswa', array_filter(
+            array_merge(request()->only('search', 'program', 'dari', 'sampai'), $params),
+            fn ($v) => $v !== null && $v !== ''
+        ));
+        $isBaru = request()->boolean('baru');
+    @endphp
+
     <div class="stat-row">
-        <div class="stat-card c-green">
+        <a class="stat-card c-green {{ request('status') === 'Active' ? 'is-active' : '' }}"
+           href="{{ $cardUrl(request('status') === 'Active' ? [] : ['status' => 'Active']) }}">
             <div class="stat-top">
-                <span class="stat-label">Total Siswa Aktif</span>
+                <span class="stat-label">Siswa Aktif</span>
                 <i class="fa-solid fa-users stat-icon"></i>
             </div>
-            <div class="stat-value">{{ $stats['total_active'] }}</div>
-            <div class="stat-note">Siswa yang sedang aktif belajar</div>
-        </div>
+            <div class="stat-value">{{ $stats['aktif'] }}</div>
+            <div class="stat-note">Masih mengikuti kelas</div>
+        </a>
 
-        <div class="stat-card c-blue">
+        <a class="stat-card c-yellow {{ request('status') === 'Inactive' ? 'is-active' : '' }}"
+           href="{{ $cardUrl(request('status') === 'Inactive' ? [] : ['status' => 'Inactive']) }}">
             <div class="stat-top">
-                <span class="stat-label">Daily Activity</span>
-                <i class="fa-solid fa-chalkboard-user stat-icon"></i>
+                <span class="stat-label">Siswa Cuti</span>
+                <i class="fa-solid fa-pause stat-icon"></i>
             </div>
-            <div class="stat-value">{{ $stats['total_daily_activity'] }}</div>
-            <div class="stat-note">Terdaftar pada kelas Daily Activity</div>
-        </div>
+            <div class="stat-value">{{ $stats['cuti'] }}</div>
+            <div class="stat-note">Kelas selesai, belum melewati 30 hari</div>
+        </a>
 
-        <div class="stat-card c-yellow">
+        <a class="stat-card c-blue {{ request('status') === 'Graduated' ? 'is-active' : '' }}"
+           href="{{ $cardUrl(request('status') === 'Graduated' ? [] : ['status' => 'Graduated']) }}">
             <div class="stat-top">
-                <span class="stat-label">HSK</span>
-                <i class="fa-solid fa-book-open stat-icon"></i>
+                <span class="stat-label">Siswa Lulus</span>
+                <i class="fa-solid fa-user-graduate stat-icon"></i>
             </div>
-            <div class="stat-value">{{ $stats['total_hsk'] }}</div>
-            <div class="stat-note">Terdaftar pada program HSK</div>
-        </div>
+            <div class="stat-value">{{ $stats['lulus'] }}</div>
+            <div class="stat-note">Expired (lewat 30 hari setelah kelas terakhir)</div>
+        </a>
 
-        <div class="stat-card c-red">
+        <a class="stat-card c-red {{ $isBaru ? 'is-active' : '' }}"
+           href="{{ $cardUrl($isBaru ? [] : ['baru' => 1]) }}">
             <div class="stat-top">
-                <span class="stat-label">Private</span>
-                <i class="fa-solid fa-user-tie stat-icon"></i>
+                <span class="stat-label">Siswa Baru</span>
+                <i class="fa-solid fa-user-plus stat-icon"></i>
             </div>
-            <div class="stat-value">{{ $stats['total_private'] }}</div>
-            <div class="stat-note">Terdaftar pada kelas Private</div>
-        </div>
+            <div class="stat-value">{{ $stats['baru'] }}</div>
+            <div class="stat-note">Bergabung {{ $rangeLabel }}</div>
+        </a>
     </div>
 
     {{-- ========================= FILTER ========================= --}}
@@ -93,6 +114,19 @@
                 <option value="private" {{ request('program') === 'private' ? 'selected' : '' }}>Private</option>
             </select>
 
+            <span class="date-field">
+                Bergabung
+                <input type="date" name="dari" class="select-chip" value="{{ request('dari') }}"
+                       title="Tanggal bergabung dari" onchange="this.form.submit()">
+                s/d
+                <input type="date" name="sampai" class="select-chip" value="{{ request('sampai') }}"
+                       title="Tanggal bergabung sampai" onchange="this.form.submit()">
+            </span>
+
+            @if (request()->boolean('baru'))
+                <input type="hidden" name="baru" value="1">
+            @endif
+
             <a href="{{ route('admin.siswa') }}" class="btn">
                 <i class="fa-solid fa-rotate-right"></i>
                 Reset
@@ -102,17 +136,21 @@
 
     {{-- ========================= TABLE ========================= --}}
     <div class="card">
-        <table>
+        {{-- Tabel bisa digeser ke samping kalau lebih lebar dari layar (kolom Aksi tidak lagi terpotong) --}}
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <table style="min-width:1180px;">
             <thead>
                 <tr>
+                    <th width="48" style="text-align: center;">No</th>
                     <th>Siswa</th>
                     <th style="text-align: center;">Program</th>
                     <th style="text-align: center;">Hadir</th>
                     <th style="text-align: center;">Tidak Hadir</th>
                     <th style="text-align: center;">Status</th>
                     <th style="text-align: center;">Poin</th>
+                    <th style="text-align: center;">Follow Up</th>
                     <th style="text-align: left;">Catatan</th>
-                    <th width="120" style="text-align: center;">Aksi</th>
+                    <th width="170" style="text-align: center;">Aksi</th>
                 </tr>
             </thead>
 
@@ -150,72 +188,133 @@
                         $programBadgeStyle = $programBadgeClass === 'badge-program-other'
                             ? 'background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;'
                             : '';
+
+                        // Satu baris per program yang sedang diikuti (siswa bisa mengikuti lebih dari satu program).
+                        // Poin, follow up, catatan, dan aksi tetap satu per siswa.
+                        // Tinggi tiap baris program sama di kolom Siswa, Program, Hadir, dan Tidak Hadir supaya sejajar
+                        $lineStyle  = 'height:48px;display:flex;align-items:center;justify-content:center;gap:4px;';
+                        $lineBorder = 'border-top:1px dashed #e5e7eb;';
+
+                        $lines = $student->activeEnrollments->map(function ($e) use ($student, $attendedMap, $absentMap, $activeEnrollment) {
+                            $priv = (bool) $e->private_package_id;
+                            $pkg  = $priv ? $e->privatePackage : ($e->class?->programPackage ?? $e->programPackage);
+
+                            $programName = $priv ? 'Private' : ($pkg?->program?->program_name ?? '-');
+                            $category    = $priv
+                                ? 'Private'
+                                : ($pkg?->category?->category_name
+                                    ?? ($e->id === $activeEnrollment?->id ? $student->currentLevel?->category?->category_name : null)
+                                    ?? $programName);
+
+                            $badge = match ($programName) {
+                                'HSK' => 'badge-warning',
+                                'Daily Activity' => 'badge-cold',
+                                'Private' => 'badge-completed',
+                                default => 'badge-program-other',
+                            };
+
+                            $classId = $e->class_id;
+
+                            return [
+                                'waiting'  => $e->status === 'Waiting Class',
+                                'kelas'    => $priv ? ($e->privatePackage->package_name ?? 'Private') : ($e->class?->class_name ?? '-'),
+                                'category' => $category,
+                                'badge'    => $badge,
+                                'style'    => $badge === 'badge-program-other' ? 'background:#eef2ff;color:#3730a3;border:1px solid #c7d2fe;' : '',
+                                'class_id' => $classId,
+                                'attended' => $classId ? (int) ($attendedMap[$student->id][$classId] ?? 0) : 0,
+                                'absent'   => ($classId && isset($absentMap)) ? (int) ($absentMap[$student->id][$classId] ?? 0) : null,
+                                'total'    => (int) (
+                                    $e->class?->programPackage?->total_meetings
+                                    ?? $e->programPackage?->total_meetings
+                                    ?? $e->privatePackage?->total_meetings
+                                    ?? 0
+                                ),
+                            ];
+                        })->values();
                     @endphp
                     <tr>
+                        <td style="text-align: center; vertical-align: middle; color:#6b7280;">
+                            {{ $students->firstItem() + $loop->index }}
+                        </td>
+
                         <td>
                             <div class="name-cell">
                                 <div class="avatar-sm">
                                     {{ strtoupper(substr($student->name, 0, 1)) }}
                                 </div>
-                                <div>
-                                    <div class="cand-name">{{ $student->name }}</div>
-                                    <div class="cand-sub">
-                                        @if ($isWaitingClass)
-                                            <span style="color:#dc2626;font-weight:600;">Menunggu Kelas</span>
-                                        @else
-                                            {{ $kelasAktifLabel }}
-                                        @endif
-                                    </div>
+                                <div style="min-width:0;max-width:230px;">
+                                    @forelse ($lines as $line)
+                                        {{-- Satu baris per program; baris pertama memuat nama siswa --}}
+                                        <div style="height:48px;display:flex;flex-direction:column;justify-content:center;min-width:0;{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                            @if ($loop->first)
+                                                <div class="cand-name">{{ $student->name }}</div>
+                                            @endif
+                                            <div class="cand-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+                                                 title="{{ $line['waiting'] ? 'Menunggu Kelas' : $line['kelas'] }}">
+                                                @if ($line['waiting'])
+                                                    <span style="color:#dc2626;font-weight:600;">Menunggu Kelas</span>
+                                                @else
+                                                    {{ $line['kelas'] }}
+                                                @endif
+                                            </div>
+                                        </div>
+                                    @empty
+                                        <div class="cand-name">{{ $student->name }}</div>
+                                        <div class="cand-sub">-</div>
+                                    @endforelse
                                 </div>
                             </div>
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">
-                            @if ($categoryLabel && $categoryLabel !== '-')
-                                <span class="badge {{ $programBadgeClass }}" @if ($programBadgeStyle) style="{{ $programBadgeStyle }}" @endif>{{ $categoryLabel }}</span>
-                            @else
+                            @forelse ($lines as $line)
+                                <div style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    @if ($line['category'] && $line['category'] !== '-')
+                                        <span class="badge {{ $line['badge'] }}" @if ($line['style']) style="{{ $line['style'] }}" @endif>{{ $line['category'] }}</span>
+                                    @else
+                                        -
+                                    @endif
+                                </div>
+                            @empty
                                 -
-                            @endif
+                            @endforelse
                         </td>
 
-                        @php
-                            $classId = $activeEnrollment?->class_id;
-                            $attended = $classId ? (int) ($attendedMap[$student->id][$classId] ?? 0) : 0;
-                            // $absentMap = [student_id => [class_id => jumlah tidak hadir]] dari controller
-                            $absent = ($classId && isset($absentMap)) ? (int) ($absentMap[$student->id][$classId] ?? 0) : null;
-                            $held = $classId ? (int) ($heldMap[$classId] ?? 0) : 0;
-                            $totalMeetings = (int) (
-                                $activeEnrollment?->class?->programPackage?->total_meetings
-                                ?? $activeEnrollment?->programPackage?->total_meetings
-                                ?? $activeEnrollment?->privatePackage?->total_meetings
-                                ?? 0
-                            );
-                            $pct = $totalMeetings > 0 ? min(100, (int) round($attended / $totalMeetings * 100)) : 0;
-                            $absentPct = ($totalMeetings > 0 && $absent !== null) ? min(100, (int) round($absent / $totalMeetings * 100)) : 0;
-                        @endphp
-
-                        {{-- Hadir --}}
+                        {{-- Hadir (satu baris per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @if ($classId)
-                                <div class="meet-label">
-                                    <strong>{{ $attended }}</strong>@if ($totalMeetings > 0)<span>/{{ $totalMeetings }}</span>@endif
-                                    <span>(hadir)</span>
+                            @forelse ($lines as $line)
+                                <div style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    @if ($line['class_id'])
+                                        <div class="meet-label">
+                                            <strong>{{ $line['attended'] }}</strong>@if ($line['total'] > 0)<span>/{{ $line['total'] }}</span>@endif
+                                            <span>(hadir)</span>
+                                        </div>
+                                    @else
+                                        <span class="cand-sub">-</span>
+                                    @endif
                                 </div>
-                            @else
+                            @empty
                                 <span class="cand-sub">-</span>
-                            @endif
+                            @endforelse
                         </td>
 
-                        {{-- Tidak Hadir --}}
+                        {{-- Tidak Hadir (satu baris per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @if ($classId && $absent !== null)
-                                <div class="meet-label absent">
-                                    <strong>{{ $absent }}</strong>@if ($totalMeetings > 0)<span>/{{ $totalMeetings }}</span>@endif
-                                    <span>(tidak hadir)</span>
+                            @forelse ($lines as $line)
+                                <div style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    @if ($line['class_id'] && $line['absent'] !== null)
+                                        <div class="meet-label absent">
+                                            <strong>{{ $line['absent'] }}</strong>@if ($line['total'] > 0)<span>/{{ $line['total'] }}</span>@endif
+                                            <span>(tidak hadir)</span>
+                                        </div>
+                                    @else
+                                        <span class="cand-sub">-</span>
+                                    @endif
                                 </div>
-                            @else
+                            @empty
                                 <span class="cand-sub">-</span>
-                            @endif
+                            @endforelse
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">
@@ -240,6 +339,48 @@
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">{{ $student->points }}</td>
+
+                        {{-- Follow Up lanjut program --}}
+                        @php
+                            $latestEnrollmentId = $latestEnrollmentIds[$student->id] ?? null;
+                            $fu = $latestEnrollmentId ? ($followUps[$latestEnrollmentId] ?? null) : null;
+
+                            // Data untuk pesan WhatsApp di modal follow up
+                            $latestEnr     = $latestEnrollmentId ? $student->enrollments->firstWhere('id', $latestEnrollmentId) : null;
+                            $waProgram     = trim((string) ($latestEnr?->class?->class_name ?? $kelasAktifLabel));
+                            $waProgram     = $waProgram === '-' ? '' : $waProgram;
+                            $waEndDate     = $latestEnr?->class?->end_date
+                                ? \Illuminate\Support\Carbon::parse($latestEnr->class->end_date)->translatedFormat('d M Y')
+                                : '';
+                            $waPhone       = $student->user?->phone ?? $student->candidateStudent?->phone ?? '';
+                            $waParentPhone = $student->candidateStudent?->parent_phone ?? '';
+                            // Warna badge diatur admin di halaman Template Follow Up
+                            $fuBadge = $fu ? ($followUpStatusColors[$fu->status] ?? 'badge-pending') : '';
+                        @endphp
+                        <td class="fu-cell" style="text-align: center; vertical-align: middle;"
+                            @if ($latestEnrollmentId)
+                                data-url="{{ route('admin.siswa.followup', $student) }}"
+                                data-name="{{ $student->name }}"
+                                data-status="{{ $fu?->status }}"
+                                data-program="{{ $waProgram }}"
+                                data-end-date="{{ $waEndDate }}"
+                                data-phone="{{ $waPhone }}"
+                                data-parent-phone="{{ $waParentPhone }}"
+                                onclick="openFollowUpModal(this)"
+                                title="Klik untuk mencatat follow up lanjut program"
+                            @endif>
+                            @if ($fu)
+                                <span class="badge {{ $fuBadge }}">
+                                    <span class="badge-dot"></span>
+                                    {{ $fu->status }}
+                                </span>
+                                <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
+                            @elseif ($latestEnrollmentId)
+                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                            @else
+                                <span class="cand-sub">-</span>
+                            @endif
+                        </td>
 
                         {{-- Catatan Admin --}}
                         @php $adminNote = trim($student->admin_note ?? ''); @endphp
@@ -282,14 +423,14 @@
 
                             <div class="row-actions">
                                 {{-- 1. Detail & Edit --}}
-                                <a class="icon-btn" title="Detail & Edit"
+                                <a class="icon-btn hv hv-edit" title="Detail & Edit"
                                    href="{{ route('admin.siswa.detail', $student) }}">
                                     <i class="fa-regular fa-pen-to-square"></i>
                                 </a>
 
                                 {{-- 2. Kelas Pengganti --}}
                                 @if ($canReplace)
-                                    <a class="icon-btn wa" title="{{ $replaceHint }}"
+                                    <a class="icon-btn hv hv-replace" title="{{ $replaceHint }}"
                                        href="{{ route('admin.siswa.replacement', $student) }}">
                                         <i class="fa-solid fa-calendar-plus"></i>
                                     </a>
@@ -301,33 +442,42 @@
 
                                 {{-- 3. Assign Kelas / Lanjutkan Pembayaran / Lanjut Program --}}
                                 @if ($isWaitingClass)
-                                    <button type="button" class="icon-btn wa" title="Assign Kelas"
+                                    <button type="button" class="icon-btn hv hv-assign" title="Assign Kelas"
                                             onclick="openAssignClassModal({{ $activeEnrollment->id }})">
                                         <i class="fa-solid fa-chalkboard-user"></i>
                                     </button>
                                 @elseif ($hasOutstanding)
-                                    <a class="icon-btn wa" title="Lanjutkan Pembayaran"
+                                    <a class="icon-btn hv hv-pay" title="Lanjutkan Pembayaran"
                                        href="{{ route('admin.siswa.continue.program', $student) }}">
                                         <i class="fa-solid fa-money-bill-wave"></i>
                                     </a>
                                 @else
-                                    <a class="icon-btn wa" title="Lanjut Program Berikutnya"
+                                    <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya"
                                        href="{{ route('admin.siswa.continue.program', $student) }}">
                                         <i class="fa-solid fa-forward"></i>
                                     </a>
                                 @endif
+
+{{-- 4. Tambah Program (diikuti bersamaan dengan program yang sedang berjalan) --}}
+@if ($canReplace)
+    <a class="icon-btn hv hv-add" title="Tambah Program (diikuti bersamaan)"
+       href="{{ route('admin.siswa.continue.program', $student) }}?tambah=1">
+        <i class="fa-solid fa-layer-group"></i>
+    </a>
+@endif                              
                             </div>
                         </td>
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="8" style="text-align:center;padding:50px;color:#888;">
+                        <td colspan="10" style="text-align:center;padding:50px;color:#888;">
                             Belum ada data siswa.
                         </td>
                     </tr>
                 @endforelse
             </tbody>
         </table>
+        </div>
 
         <div class="table-footer">
             <span class="table-footer-info">
@@ -450,6 +600,89 @@
             </form>
         </div>
     </div>
+
+{{-- ========================= MODAL FOLLOW UP LANJUT PROGRAM ========================= --}}
+<div class="modal-overlay" id="followUpModalOverlay">
+    <div class="modal">
+        <form id="followUpForm" method="POST">
+            @csrf
+
+            <div class="modal-head">
+                <div>
+                    <div class="modal-title">Follow Up Lanjut Program</div>
+                    <div class="modal-sub" id="fu_student_name">-</div>
+                </div>
+                <button type="button" class="modal-close" onclick="closeFollowUpModal()" aria-label="Tutup">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="form-section">
+                    <div class="form-field full">
+                        <label for="fu_status">Status *</label>
+                        <select name="status" id="fu_status" required>
+                            @foreach ($followUpStatuses as $st)
+                                <option value="{{ $st }}">{{ $st }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <div class="form-field full">
+                        <label for="fu_date">Tanggal Follow Up</label>
+                        <input type="date" name="followed_up_at" id="fu_date" max="{{ now()->toDateString() }}">
+                    </div>
+                </div>
+
+                <div class="form-section">
+                    <div class="form-field full">
+                        <label for="fu_note">Catatan</label>
+                        <textarea name="note" id="fu_note" rows="4" maxlength="500"
+                                  placeholder="Hasil percakapan, kendala, atau rencana lanjut."></textarea>
+                    </div>
+                </div>
+
+                {{-- Pesan WhatsApp dari template (diatur di halaman Template Follow Up) --}}
+                <div class="form-section" style="margin-bottom: 0; border-top: 1px dashed #e5e7eb; padding-top: 14px;">
+                    <div class="form-field full">
+                        <label for="fu_wa_template"><i class="fa-brands fa-whatsapp"></i> Pesan WhatsApp</label>
+                        <select id="fu_wa_template" onchange="fillFollowUpMessage()">
+                            <option value="">- Pilih template -</option>
+                            @foreach ($waTemplates as $tpl)
+                                <option value="{{ $tpl->id }}">{{ $tpl->template_name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+
+                    <div class="form-field full" style="margin-top: 10px;">
+                        <textarea id="fu_wa_message" rows="5" placeholder="Pilih template atau tulis pesan sendiri."></textarea>
+                        <small style="color: #6b7280;">
+                            Placeholder yang belum terisi (mis. nominal, jatuh tempo) diisi manual sebelum dikirim.
+                        </small>
+                    </div>
+
+                    <div class="form-field full" style="margin-top: 10px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <select id="fu_wa_target" style="flex: 1; min-width: 180px;"></select>
+                        <button type="button" class="btn btn-secondary" onclick="sendFollowUpWa()">
+                            <i class="fa-brands fa-whatsapp"></i> Kirim via WhatsApp
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-foot">
+                <div class="modal-foot-right">
+                    <button type="button" class="btn btn-secondary" onclick="closeFollowUpModal()">Batal</button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fa-solid fa-check"></i> Simpan
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
 
 {{-- ========================= MODAL CATATAN ADMIN ========================= --}}
 <div class="modal-overlay" id="noteModalOverlay">
@@ -598,6 +831,7 @@
 
             closeAssignClassModal();
             closeNoteModal();
+            closeFollowUpModal();
         });
         /* ============================================================
             MODAL: CATATAN ADMIN
@@ -617,5 +851,101 @@
             document.getElementById('noteModalOverlay').addEventListener('click', function (e) {
                 if (e.target === this) closeNoteModal();
             });
+
+        /* ============================================================
+        MODAL: FOLLOW UP LANJUT PROGRAM
+        ============================================================ */
+        const FU_TEMPLATES = @json($waTemplates);
+        const FU_FIRST_CONTACT = @json(\App\Models\FollowUpTemplate::FIRST_CONTACT);
+        const FU_ADMIN_NAME = @json(auth()->user()->name ?? '');
+        let fuWaContext = {};
+
+        function openFollowUpModal(cell) {
+            if (!cell.dataset.url) return;
+
+            document.getElementById('followUpForm').action = cell.dataset.url;
+            document.getElementById('fu_student_name').textContent = cell.dataset.name;
+            document.getElementById('fu_note').value = '';
+            document.getElementById('fu_date').value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+            if (cell.dataset.status) {
+                document.getElementById('fu_status').value = cell.dataset.status;
+            }
+
+            prepareFollowUpWa(cell);
+
+            document.getElementById('followUpModalOverlay').classList.add('open');
+        }
+
+        /* Pesan WhatsApp: template dipilih otomatis sesuai status follow up terakhir */
+        function prepareFollowUpWa(cell) {
+            fuWaContext = {
+                nama: cell.dataset.name || '',
+                program: cell.dataset.program || '',
+                tanggal: cell.dataset.endDate || '',
+                nama_admin: FU_ADMIN_NAME,
+            };
+
+            const target = document.getElementById('fu_wa_target');
+            target.innerHTML = '';
+
+            [['Siswa', cell.dataset.phone], ['Orang tua', cell.dataset.parentPhone]].forEach(([label, phone]) => {
+                if (!phone) return;
+                const option = document.createElement('option');
+                option.value = phone;
+                option.textContent = label + ' (' + phone + ')';
+                target.appendChild(option);
+            });
+
+            if (!target.options.length) {
+                const option = document.createElement('option');
+                option.value = '';
+                option.textContent = 'Nomor WhatsApp belum ada';
+                target.appendChild(option);
+            }
+
+            const trigger = cell.dataset.status || FU_FIRST_CONTACT;
+            const match = FU_TEMPLATES.find(t => t.status_trigger === trigger);
+            document.getElementById('fu_wa_template').value = match ? String(match.id) : '';
+            fillFollowUpMessage();
+        }
+
+        function fillFollowUpMessage() {
+            const id = document.getElementById('fu_wa_template').value;
+            const tpl = FU_TEMPLATES.find(t => String(t.id) === id);
+            let text = tpl ? (tpl.message_body || '') : '';
+
+            Object.entries(fuWaContext).forEach(([key, value]) => {
+                if (value) text = text.split('{' + key + '}').join(value);
+            });
+
+            document.getElementById('fu_wa_message').value = text;
+        }
+
+        function normalizeWaNumber(raw) {
+            let n = String(raw || '').replace(/\D/g, '');
+            if (n.startsWith('0')) n = '62' + n.slice(1);
+            else if (n.startsWith('8')) n = '62' + n;
+            return n;
+        }
+
+        function sendFollowUpWa() {
+            const number = normalizeWaNumber(document.getElementById('fu_wa_target').value);
+            const message = document.getElementById('fu_wa_message').value.trim();
+
+            if (!number) { alert('Nomor WhatsApp belum ada.'); return; }
+            if (!message) { alert('Pesan masih kosong.'); return; }
+            if (/\{[a-z_]+\}/.test(message) && !confirm('Masih ada placeholder yang belum diisi. Tetap kirim?')) return;
+
+            window.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener');
+        }
+
+        function closeFollowUpModal() {
+            document.getElementById('followUpModalOverlay').classList.remove('open');
+        }
+
+        document.getElementById('followUpModalOverlay').addEventListener('click', function (e) {
+            if (e.target === this) closeFollowUpModal();
+        });
     </script>
 @endpush

@@ -8,6 +8,7 @@ use App\Models\ProgramCategory;
 use App\Models\ProgramLevel;
 use App\Models\ProgramPackage;
 use App\Models\PrivatePackage;
+use App\Models\Setting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -46,12 +47,35 @@ class ProgramLevelController extends Controller
                                     + PrivatePackage::where('is_active', true)->count(),
         ];
 
+        // biaya umum (dipakai saat konversi/lanjut program)
+        $fees = [
+            'registration_fee' => (int) Setting::get('registration_fee', 0),
+            'activity_fee'     => (int) Setting::get('activity_fee', 0),
+        ];
+
         return view('admin.programlevel', compact(
             'programs',
             'packages',
             'privatePackages',
-            'stats'
+            'stats',
+            'fees'
         ));
+    }
+
+    /** Biaya pendaftaran & biaya aktivitas (disimpan di tabel settings). */
+    public function updateFees(Request $request)
+    {
+        $data = $request->validate([
+            'registration_fee' => ['required', 'numeric', 'min:0'],
+            'activity_fee'     => ['required', 'numeric', 'min:0'],
+        ]);
+
+        Setting::put('registration_fee', (int) $data['registration_fee']);
+        Setting::put('activity_fee', (int) $data['activity_fee']);
+
+        return redirect()
+            ->route('admin.program-level')
+            ->with('success', 'Biaya pendaftaran dan biaya aktivitas berhasil diperbarui.');
     }
 
     public function struktur()
@@ -312,11 +336,13 @@ class ProgramLevelController extends Controller
             'level_id'         => $package->level_id,
             'package_name'     => $package->package_name,
             'duration_minutes' => $package->duration_minutes,
+            'duration_months'  => $package->duration_months,
             'total_meetings'   => $package->total_meetings,
             'min_students'     => $package->min_students,
             'max_students'     => $package->max_students,
             'price'            => (float) $package->price,
             'installment_price' => $package->installment_price !== null ? (float) $package->installment_price : null,
+            'installment_count' => $package->installment_count,
             'is_active'        => (bool) $package->is_active,
         ]);
     }
@@ -354,11 +380,13 @@ class ProgramLevelController extends Controller
             'level_id'         => ['nullable', 'exists:program_levels,id'],
             'package_name'     => ['required', 'string', 'max:255'],
             'duration_minutes' => ['required', 'integer', 'min:1'],
+            'duration_months'  => ['required', 'integer', 'min:1', 'max:60'],
             'total_meetings'   => ['required', 'integer', 'min:1'],
             'min_students'     => ['required', 'integer', 'min:1'],
             'max_students'     => ['required', 'integer', 'min:1', 'gte:min_students'],
             'price'            => ['required', 'numeric', 'min:0'],
             'installment_price' => ['nullable', 'numeric', 'min:0'],
+            'installment_count' => ['nullable', 'integer', 'min:2', 'max:' . \App\Services\PaymentInstallmentService::TERMIN_MAX],
             'is_active'        => ['nullable', 'boolean'],
         ]);
 
@@ -366,6 +394,17 @@ class ProgramLevelController extends Controller
             $categoryId = $request->input('category_id');
             $levelId    = $request->input('level_id');
             $programId  = $request->input('program_id');
+
+            // Jumlah termin harus membagi habis durasi kelas, supaya jarak antar termin bulat
+            // (mis. 6 bulan: 2, 3, atau 6 termin; 3 bulan: 3 termin).
+            $termCount = (int) $request->input('installment_count');
+            $months    = (int) $request->input('duration_months');
+            if ($termCount > 0 && $months > 0 && ($termCount > $months || $months % $termCount !== 0)) {
+                $validator->errors()->add(
+                    'installment_count',
+                    'Jumlah termin harus membagi habis durasi kelas (mis. 6 bulan: 2, 3, atau 6 termin).'
+                );
+            }
 
             if ($categoryId) {
                 $category = ProgramCategory::find($categoryId);
@@ -419,6 +458,7 @@ class ProgramLevelController extends Controller
             'id'               => $privatePackage->id,
             'package_name'     => $privatePackage->package_name,
             'duration_minutes' => $privatePackage->duration_minutes,
+            'duration_months'  => $privatePackage->duration_months,
             'total_meetings'   => $privatePackage->total_meetings,
             'min_students'     => $privatePackage->min_students,
             'max_students'     => $privatePackage->max_students,
@@ -457,6 +497,7 @@ class ProgramLevelController extends Controller
         $validated = $request->validate([
             'package_name'     => ['required', 'string', 'max:255'],
             'duration_minutes' => ['required', 'integer', 'min:1'],
+            'duration_months'  => ['required', 'integer', 'min:1', 'max:60'],
             'total_meetings'   => ['required', 'integer', 'min:1'],
             'min_students'     => ['required', 'integer', 'min:1'],
             'max_students'     => ['required', 'integer', 'min:1', 'gte:min_students'],

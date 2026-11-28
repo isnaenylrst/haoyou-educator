@@ -17,7 +17,7 @@
             <div class="eyebrow">LAPORAN</div>
             <h1>Progress Report</h1>
             <p>
-                Pantau progress report dari laoshi dan catat follow up kelanjutan les siswa.
+                Pantau progress report dari laoshi.
                 Laporan yang sudah jatuh tempo tapi belum dikirim bisa langsung diingatkan lewat notifikasi.
             </p>
         </div>
@@ -44,24 +44,6 @@
             <div class="stat-value">{{ $stats['belum'] }}</div>
             <div class="stat-note">{{ $stats['teachers_late'] }} laoshi perlu diingatkan</div>
         </div>
-
-        <div class="stat-card c-yellow">
-            <div class="stat-top">
-                <span class="stat-label">Belum Di-follow up</span>
-                <i class="fa-solid fa-phone-volume stat-icon"></i>
-            </div>
-            <div class="stat-value">{{ $stats['belum_fu'] }}</div>
-            <div class="stat-note">Perlu ditanya lanjut les</div>
-        </div>
-
-        <div class="stat-card c-blue">
-            <div class="stat-top">
-                <span class="stat-label">Lanjut</span>
-                <i class="fa-solid fa-circle-check stat-icon"></i>
-            </div>
-            <div class="stat-value">{{ $stats['lanjut'] }}</div>
-            <div class="stat-note">{{ $stats['tidak'] }} siswa tidak melanjutkan</div>
-        </div>
     </div>
 
     {{-- ========================= FILTER ========================= --}}
@@ -84,7 +66,7 @@
                 @endforeach
             </select>
 
-            @if ($tab === 'laporan')
+            {{-- @if ($tab === 'laporan')
                 <select name="proses" class="select-chip" onchange="this.form.submit()">
                     <option value="">Semua Proses</option>
                     @foreach (\App\Http\Controllers\Admin\ProgressReportController::PROSES as $p)
@@ -92,13 +74,7 @@
                     @endforeach
                 </select>
 
-                <select name="follow_up" class="select-chip" onchange="this.form.submit()">
-                    <option value="">Semua Follow Up</option>
-                    @foreach (\App\Models\ProgressReport::FOLLOW_UPS as $f)
-                        <option value="{{ $f }}" {{ request('follow_up') === $f ? 'selected' : '' }}>{{ $f }}</option>
-                    @endforeach
-                </select>
-            @endif
+            @endif --}}
 
             <a href="{{ route('admin.progress-report', ['tab' => $tab]) }}" class="btn">
                 <i class="fa-solid fa-rotate-right"></i>
@@ -131,7 +107,6 @@
                         <th class="c-laoshi">Laoshi</th>
                         <th class="c-tgl" style="text-align: center; vertical-align: middle;">Tanggal Terbit</th>
                         <th class="c-proses" style="text-align: center; vertical-align: middle;">Proses</th>
-                        <th class="c-follow" style="text-align: center; vertical-align: middle;">Follow Up</th>
                         <th class="c-aksi" style="text-align: center; vertical-align: middle;">Aksi</th>
                     </tr>
                 </thead>
@@ -178,20 +153,6 @@
                             <td class="c-tgl" style="text-align: center; vertical-align: middle;">{{ $issued }}</td>
                             <td class="c-proses" style="text-align: center; vertical-align: middle;">
                                 <span class="badge {{ $prosesBadge }}">{{ $proses }}</span>
-                            </td>
-                            <td class="c-follow" style="text-align: center; vertical-align: middle;">
-                                {{-- Follow up bisa dicatat untuk semua laporan --}}
-                                <form method="POST"
-                                      action="{{ route('admin.progress-report.follow-up', $r) }}">
-                                    @csrf
-                                    @method('PATCH')
-                                    <select name="follow_up_status" class="select-chip" title="Ubah status follow up"
-                                            onchange="this.form.submit()">
-                                        @foreach (\App\Models\ProgressReport::FOLLOW_UPS as $f)
-                                            <option value="{{ $f }}" {{ $r->follow_up_status === $f ? 'selected' : '' }}>{{ $f }}</option>
-                                        @endforeach
-                                    </select>
-                                </form>
                             </td>
                             <td class="c-aksi" style="text-align: center; vertical-align: middle;">
                                 @if ($approved)

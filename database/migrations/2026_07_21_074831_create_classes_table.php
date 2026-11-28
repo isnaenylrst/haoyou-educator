@@ -1,4 +1,3 @@
-
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -39,7 +38,12 @@ return new class extends Migration
 
             $table->string('class_name');
 
-            $table->enum('delivery_mode', ['Offline', 'Online']);
+            // Mode kelas
+            $table->enum('delivery_mode', [
+                'Offline',
+                'Online',
+                'Home Visit',
+            ]);
 
             $table->string('zoom_link')->nullable();
             $table->string('zoom_passcode', 50)->nullable();
@@ -50,13 +54,15 @@ return new class extends Migration
 
             $table->unsignedTinyInteger('capacity');
 
+            // Status kelas
             $table->enum('status', [
                 'Open',
                 'Running',
                 'Completed',
-                'Closed'
+                'Closed',
             ])->default('Open');
 
+            // Respons guru
             $table->string('teacher_response', 20)->default('Pending');
             $table->text('teacher_response_note')->nullable();
             $table->timestamp('teacher_responded_at')->nullable();
@@ -68,7 +74,7 @@ return new class extends Migration
         DB::table('classes')
             ->whereNotNull('teacher_id')
             ->update([
-                'teacher_response' => 'Accepted'
+                'teacher_response' => 'Accepted',
             ]);
     }
 

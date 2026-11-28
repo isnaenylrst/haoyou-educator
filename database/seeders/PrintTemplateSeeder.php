@@ -18,7 +18,7 @@ class PrintTemplateSeeder extends Seeder
         $templates = [
             'form_regular' => ['Formulir Pendaftaran Regular', $this->regularForm()],
             'form_private' => ['Formulir Pendaftaran Private', $this->privateForm()],
-            'invoice'      => ['Invoice Pembayaran', $this->invoiceForm()],
+            'invoice'      => ['Invoice Tagihan', $this->invoiceForm()],
             'invoice_extra'=> ['Invoice Biaya Tambahan', $this->invoiceExtraForm()],
         ];
 
@@ -54,19 +54,12 @@ class PrintTemplateSeeder extends Seeder
                     ['Pertemuan Pertama',   '{pertemuan_pertama}',   'Diskon',            '{diskon}'],
                     ['Jadwal',              '{jadwal}',              'Total Biaya',  '{total_pembayaran}'],
                 ]),
-                // Tabel mengikuti skema yang dipilih siswa: bagian JIKA_TERMIN tampil untuk skema Termin,
-                // JIKA_LUNAS untuk skema Lunas (pemilihan dilakukan RegistrationFormService)
+                // Satu tabel pembayaran gabungan {tabel_pembayaran} (dibuat RegistrationFormService sesuai skema siswa):
+                // Pendaftaran, Aktivitas, lalu Lunas atau Termin 1..N. Catatan cicilan hanya tampil untuk skema Termin.
                 '<!--JIKA_TERMIN-->'
-                    . '<p style="font-size:12pt;font-style:italic;margin:0 0 2px;">*Khusus Pembayaran Cicilan Termin 1-3 wajib di isi tanggalnya dan di tandatangani.</p>'
-                    . $this->regularPaymentTable()
+                    . '<p style="font-size:12pt;font-style:italic;margin:0 0 2px;">*Khusus Pembayaran Cicilan Termin wajib di isi tanggalnya dan di tandatangani.</p>'
                 . '<!--/JIKA_TERMIN-->'
-                . '<!--JIKA_LUNAS-->'
-                    . $this->paymentTable([
-                        'Pendaftaran' => 'dp_pendaftaran',
-                        'Aktivitas'   => 'dp_aktivitas',
-                        'Lunas'       => 'termin1_lunas',
-                    ])
-                . '<!--/JIKA_LUNAS-->',
+                . '{tabel_pembayaran}',
                 ''
             );
     }
@@ -126,7 +119,7 @@ class PrintTemplateSeeder extends Seeder
         </tr>
         <tr>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">Jadwal</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">{jadwal}</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;white-space:nowrap;">Tanggal Bayar</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">{tanggal_bayar}</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">Tanggal Jatuh Tempo</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">{tanggal_tagihan}</td>
         </tr>
         <tr>
         <td colspan="2" rowspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;">Pertemuan :<br>{daftar_pertemuan}</td>
@@ -135,49 +128,40 @@ class PrintTemplateSeeder extends Seeder
         <tr>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;white-space:nowrap;">Status</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;color:#EE0000;font-weight:bold;">{status}</td>
         </tr>
+        <!--JIKA_HOME_VISIT-->
+        <tr>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;white-space:nowrap;">Alamat Home Visit</td><td colspan="3" style="border:1px solid #000;padding:3px 6px;vertical-align:top;">{alamat_home_visit}</td>
+        </tr>
+        <!--/JIKA_HOME_VISIT-->
         </table>
 
         <table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
         <tr>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:70%;">Rincian Biaya</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:30%;text-align:right;">Jumlah(Rp)</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:26%;">Rincian Bayar</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:20%;text-align:center;">Jatuh Tempo</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:right;">Nominal</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Keterangan</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Tanggal Lunas</td>
         </tr>
-        <!--RINCIAN_AWAL-->
+        {rincian_tagihan}
         <tr>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;">Biaya Les<br>({paket})</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;text-align:right;white-space:nowrap;">{harga_paket}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">Total tagihan</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;text-align:right;white-space:nowrap;">{total_tagihan}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">&nbsp;</td>
         </tr>
-        <!--RINCIAN_DISKON-->
         <tr>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;">Total tagihan</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;text-align:right;white-space:nowrap;">{total_tagihan}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">Sisa tagihan</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;text-align:right;white-space:nowrap;">{sisa_setelah_ini}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">&nbsp;</td>
         </tr>
         </table>
 
-        <table style="width:100%;border-collapse:collapse;">
-        <tr>
-        <td style="width:46%;vertical-align:top;padding-right:10px;">
+        <div style="margin-bottom:6px;">
         <div style="font-weight:bold;">Catatan:</div>
         <!--JIKA_ADA_CATATAN-->
         <div style="font-size:9.5pt;">{catatan}</div>
         <!--/JIKA_ADA_CATATAN-->
-        </td>
-        <td style="width:54%;vertical-align:top;">
-        <table style="width:100%;border-collapse:collapse;">
-        <!--JIKA_ADA_CICILAN-->
-        <tr><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:62%;">Sudah Dibayar Sebelumnya</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;text-align:right;white-space:nowrap;">{sudah_dibayar}</td></tr>
-        <!--/JIKA_ADA_CICILAN-->
-        <tr><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;">Dibayar {rincian_dibayar} (saat ini)</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;text-align:right;white-space:nowrap;">{jumlah_dibayar}</td></tr>
-        <!--JIKA_ADA_CICILAN-->
-        <tr><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;color:#808080;">Sisa Tagihan</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;color:#808080;text-align:right;white-space:nowrap;">{sisa_setelah_ini}</td></tr>
-        <!--/JIKA_ADA_CICILAN-->
-        </table>
-        <!--JIKA_BELUM_LUNAS-->
-        <div style="margin-top:4px;">Pembayaran berikutnya <strong style="color:#EE0000;">jatuh tempo pada {jatuh_tempo_berikutnya}</strong></div>
-        <!--/JIKA_BELUM_LUNAS-->
-        </td>
-        </tr>
-        </table>
+        </div>
 
         <table style="width:100%;border-collapse:collapse;margin-top:14px;">
         <tr>
@@ -322,47 +306,6 @@ class PrintTemplateSeeder extends Seeder
         return $html . '</table>';
     }
 
-    /**
-     * Tabel pembayaran formulir reguler: DP (Pendaftaran, Aktivitas), lalu Termin 1 / Lunas,
-     * Termin 2, Termin 3. Bagian biaya les sudah terhitung di kolom Termin 1 / Lunas dan seterusnya,
-     * jadi tidak ada kolom Biaya Les di bawah DP.
-     */
-    private function regularPaymentTable(): string
-    {
-        $head = 'text-align:center;vertical-align:middle;font-size:12pt;';
-        $cell = self::CELL . 'height:40px;vertical-align:middle;text-align:center;';
-
-        return '<table style="' . self::TABLE . '">'
-            . '<tr>'
-                . '<th rowspan="2" style="' . self::HEAD . 'width:15%;text-align:left;vertical-align:middle;font-size:12pt;">Keterangan</th>'
-                . '<th colspan="2" style="' . self::HEAD . $head . '">DP</th>'
-                . '<th rowspan="2" style="' . self::HEAD . 'width:17%;' . $head . '">Termin 1</th>'
-                . '<th rowspan="2" style="' . self::HEAD . 'width:17%;' . $head . '">Termin 2</th>'
-                . '<th rowspan="2" style="' . self::HEAD . 'width:17%;' . $head . '">Termin 3</th>'
-            . '</tr>'
-            . '<tr>'
-                . '<th style="' . self::HEAD . 'width:17%;' . $head . '">Pendaftaran</th>'
-                . '<th style="' . self::HEAD . 'width:17%;' . $head . '">Aktivitas</th>'
-            . '</tr>'
-            . '<tr>'
-                . '<td style="' . self::LABEL . 'font-weight:bold;height:40px;vertical-align:middle;">Nominal :</td>'
-                . '<td style="' . $cell . '">{dp_pendaftaran_nominal}</td>'
-                . '<td style="' . $cell . '">{dp_aktivitas_nominal}</td>'
-                . '<td style="' . $cell . '">{termin1_lunas_nominal}</td>'
-                . '<td style="' . $cell . '">{termin2_nominal}</td>'
-                . '<td style="' . $cell . '">{termin3_nominal}</td>'
-            . '</tr>'
-            . '<tr>'
-                . '<td style="' . self::LABEL . 'font-weight:bold;height:40px;vertical-align:middle;">Tanggal :</td>'
-                . '<td style="' . $cell . '">{dp_pendaftaran_tanggal}</td>'
-                . '<td style="' . $cell . '">{dp_aktivitas_tanggal}</td>'
-                . '<td style="' . $cell . '">{termin1_lunas_tanggal}</td>'
-                . '<td style="' . $cell . '">{termin2_tanggal}</td>'
-                . '<td style="' . $cell . '">{termin3_tanggal}</td>'
-            . '</tr>'
-            . '</table>';
-    }
-
     /** Tabel pembayaran: kolom pertama 20%, sisanya dibagi rata. */
     private function paymentTable(array $columns): string
     {
@@ -444,7 +387,7 @@ class PrintTemplateSeeder extends Seeder
         <div style="font-size:10pt;">Email : haoyoueducator@gmail.com &nbsp; HP : 089679209062</div>
         </div>
 
-        <div style="font-size:20pt;font-weight:bold;color:#FFC000;margin-top:10px;line-height:1.1;">INVOICE</div>
+        <div style="font-size:20pt;font-weight:bold;color:#FFC000;margin-top:10px;line-height:1.1;">INVOICE TAGIHAN</div>
         <div style="font-size:11pt;font-weight:bold;margin-bottom:8px;">No. {nomor_invoice}</div>
 
         <table style="width:100%;border-collapse:collapse;">
@@ -454,11 +397,11 @@ class PrintTemplateSeeder extends Seeder
         </tr>
         <tr>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;white-space:nowrap;">Nama</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{nama_siswa}</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;white-space:nowrap;">Tanggal Bayar</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{tanggal_bayar}</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;">Tanggal Tagihan / Jatuh Tempo</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{tanggal_tagihan}</td>
         </tr>
         <tr>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;white-space:nowrap;">Kelas</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{kelas}</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;white-space:nowrap;">Metode</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{metode_bayar}</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:16%;white-space:nowrap;">Status</td><td style="border:1px solid #000;padding:3px 6px;vertical-align:top;width:34%;">{status}</td>
         </tr>
         </table>
 
@@ -482,13 +425,17 @@ class PrintTemplateSeeder extends Seeder
 
         <table style="width:100%;border-collapse:collapse;">
         <tr>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:70%;">Rincian Biaya</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:30%;text-align:right;">Jumlah(Rp)</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:26%;">Rincian Bayar</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:20%;text-align:center;">Jatuh Tempo</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:right;">Nominal</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Keterangan</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Tanggal Lunas</td>
         </tr>
-        {rincian_biaya}
+        {rincian_tagihan}
         <tr>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;">Total dibayarkan</td>
-        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFF2CC;font-weight:bold;text-align:right;white-space:nowrap;">{jumlah_dibayar}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">Total tagihan</td>
+        <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;text-align:right;white-space:nowrap;">{total_tagihan}</td>
+        <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">&nbsp;</td>
         </tr>
         </table>
 

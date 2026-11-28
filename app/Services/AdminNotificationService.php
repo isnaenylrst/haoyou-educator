@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ClassEnrollment;
 use App\Models\ClassModel;
 use App\Models\ClassSession;
+use App\Models\EnrollmentFollowUp;
 use App\Models\Payment;
 use App\Models\ProgressReport;
 use App\Models\Student;
@@ -50,6 +51,8 @@ class AdminNotificationService
     public const JOURNAL_GRACE_MINUTES     = 30;   // jurnal dianggap telat setelah kelas selesai + 30 menit
     public const JOURNAL_LOOKBACK_DAYS     = 14;   // sesi lebih lama dari ini tidak ditampilkan
     public const FOLLOW_UP_ESCALATE_DAYS   = 7;    // follow up dianggap mendesak jika menggantung lebih dari ini
+    public const FOLLOW_UP_UNDECIDED       = ['Sudah Dihubungi', 'Pikir-pikir'];   // siswa belum memutuskan (selain belum pernah dihubungi)
+    public const FOLLOW_UP_CONTINUE        = ['Tertarik Lanjut', 'Akan Bayar'];    // siswa memilih lanjut
     public const SUBMISSION_ESCALATE_DAYS  = 3;    // pengajuan menunggu verifikasi lebih dari ini = mendesak
     public const SOP_VISIBLE_DAYS          = 7;    // tanpa tabel tidak ada status "sudah dibaca", jadi SOP tampil N hari
     public const INCLUDE_MID_CYCLE_REPORTS = true; // false = hanya progress report di akhir kelas
@@ -140,67 +143,108 @@ class AdminNotificationService
 
     /**
      * Follow up siswa yang belum memutuskan lanjut.
-     * Muncul sejak progress report terbit, hilang saat status Lanjut/Tidak Lanjut.
+     * Muncul sejak progress report terbit, selama belum ada follow up (di halaman Siswa) setelah tanggal terbit,
+     * atau follow up terakhirnya masih Sudah Dihubungi / Pikir-pikir. Hilang saat status sudah memutuskan
+     * (Tertarik Lanjut / Akan Bayar / Tidak Lanjut). Satu notifikasi per siswa (report terbaru).
      */
     protected function followUps(): Collection
     {
-        return ProgressReport::query()
+        $reports = ProgressReport::query()
             ->approved()
             ->with('student')
             ->whereNotNull('published_at')
-            ->where(fn ($q) => $q->whereNull('follow_up_status')
-                ->orWhereIn('follow_up_status', ['Belum', 'Menunggu Jawaban']))
+            ->orderByDesc('published_at')
             ->get()
-            ->map(function ($r) {
+            ->unique('student_id');
+
+        $latest = $this->latestFollowUpByStudent($reports->pluck('student_id')->unique()->values());
+
+        return $reports
+            ->map(function ($r) use ($latest) {
+                $fu = $latest[$r->student_id] ?? null;
+
+                // follow up yang dicatat sebelum report terbit tidak dihitung
+                if ($fu && $fu->followed_up_at->lt($r->published_at->copy()->startOfDay())) {
+                    $fu = null;
+                }
+
+                if ($fu && ! in_array($fu->status, self::FOLLOW_UP_UNDECIDED, true)) {
+                    return null;
+                }
+
                 $days = (int) $r->published_at->copy()->startOfDay()->diffInDays(today(), true);
 
                 return $this->item(
                     'siswa',
                     'Follow up lanjut program',
-                    "Tanyakan kelanjutan {$r->student?->name}. Status follow up: " . ($r->follow_up_status ?: 'Belum')
+                    "Tanyakan kelanjutan {$r->student?->name}. Status follow up: " . ($fu?->status ?? 'Belum')
                         . " (progress report terbit {$days} hari lalu).",
                     $days >= self::FOLLOW_UP_ESCALATE_DAYS ? 3 : 2,
                     $r->published_at,
-                    $this->to('admin.progress-report', [], 'siswa')
+                    $this->to('admin.siswa', [], 'siswa')
                 );
-            });
+            })
+            ->filter()
+            ->values();
     }
 
     /**
-     * Siswa berstatus Lanjut tapi belum punya enrollment baru: admin perlu direct kelas.
-     * Hilang begitu ada enrollment baru (Active / Waiting Class) setelah report itu.
+     * Siswa yang follow up terakhirnya Tertarik Lanjut / Akan Bayar tapi belum punya enrollment baru:
+     * admin perlu direct kelas. Hilang begitu ada enrollment baru (Active / Waiting Class) setelah follow up itu,
+     * atau saat follow up terbarunya berubah (mis. Tidak Lanjut).
      */
     protected function needDirectClass(): Collection
     {
-        $reports = ProgressReport::query()
-            ->approved()
-            ->with('student')
-            ->where('follow_up_status', 'Lanjut')
+        // follow up terbaru tiap siswa (lintas enrollment)
+        $latest = EnrollmentFollowUp::query()
+            ->with('enrollment.student')
+            ->whereHas('enrollment')
             ->orderByDesc('id')
             ->get()
-            ->unique('student_id');          // satu notifikasi per siswa (report terbaru)
+            ->unique(fn ($f) => $f->enrollment->student_id);
 
-        if ($reports->isEmpty()) {
+        $continuing = $latest
+            ->filter(fn ($f) => in_array($f->status, self::FOLLOW_UP_CONTINUE, true))
+            ->values();
+
+        if ($continuing->isEmpty()) {
             return collect();
         }
 
         $latestEnrollment = ClassEnrollment::query()
-            ->whereIn('student_id', $reports->pluck('student_id'))
+            ->whereIn('student_id', $continuing->map(fn ($f) => $f->enrollment->student_id)->values())
             ->whereIn('status', self::ACTIVE_ENROLLMENT)
             ->selectRaw('student_id, MAX(id) as max_id')
             ->groupBy('student_id')
             ->pluck('max_id', 'student_id');
 
-        return $reports
-            ->reject(fn ($r) => ($latestEnrollment[$r->student_id] ?? 0) > (int) $r->enrollment_id)
-            ->map(fn ($r) => $this->item(
+        return $continuing
+            ->reject(fn ($f) => ($latestEnrollment[$f->enrollment->student_id] ?? 0) > (int) $f->enrollment_id)
+            ->map(fn ($f) => $this->item(
                 'siswa',
                 'Siswa lanjut: direct kelas',
-                "{$r->student?->name} memilih lanjut. Segera tentukan kelas berikutnya.",
+                "{$f->enrollment->student?->name} memilih lanjut. Segera tentukan kelas berikutnya.",
                 3,
-                $r->followed_up_at ?? $r->published_at ?? now(),
-                $this->to('admin.siswa.continue.program', $r->student_id, 'siswa')
-            ));
+                $f->followed_up_at ?? $f->created_at ?? now(),
+                $this->to('admin.siswa.continue.program', $f->enrollment->student_id, 'siswa')
+            ))
+            ->values();
+    }
+
+    /** Follow up terbaru per siswa (lintas enrollment), diambil sekali untuk banyak siswa. */
+    protected function latestFollowUpByStudent(Collection $studentIds): Collection
+    {
+        if ($studentIds->isEmpty()) {
+            return collect();
+        }
+
+        return EnrollmentFollowUp::query()
+            ->with('enrollment:id,student_id')
+            ->whereHas('enrollment', fn ($q) => $q->whereIn('student_id', $studentIds))
+            ->orderByDesc('id')
+            ->get()
+            ->unique(fn ($f) => $f->enrollment->student_id)
+            ->keyBy(fn ($f) => $f->enrollment->student_id);
     }
 
     /* ======================================================================
@@ -305,7 +349,7 @@ class AdminNotificationService
         }
 
         $enrollments = ClassEnrollment::query()
-            ->with('student')
+            ->with(['student', 'programPackage'])
             ->whereIn('id', $payments->pluck('enrollment_id'))
             ->whereIn('status', self::ACTIVE_ENROLLMENT)
             ->get()
@@ -318,7 +362,8 @@ class AdminNotificationService
                     return null;
                 }
 
-                $due = Carbon::parse($p->payment_date)->addMonthNoOverflow()->startOfMonth()->addDays(4);
+                // Tanggal 5 sejauh jarak termin paket (1 bulan, 3 bulan, dst.), sama dengan jatuh tempo di invoice
+                $due = app(PaymentInstallmentService::class)->nextDueDate($enrollment, $p->payment_date);
 
                 return today()->gte($due->copy()->subDay()) ? [$p, $enrollment, $due] : null;
             })

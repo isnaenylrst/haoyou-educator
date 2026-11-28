@@ -67,6 +67,8 @@ use App\Http\Controllers\Admin\RetentionController;
 use App\Http\Controllers\Admin\StudentLearningRequestController as AdminStudentLearningRequestController;
 use App\Http\Controllers\Admin\TrainingMaterialController as AdminTrainingMaterialController;
 use App\Http\Controllers\Admin\AdminNotificationController;
+use App\Http\Controllers\Admin\FollowUpTemplateController;
+use App\Http\Controllers\Admin\FollowUpStatusController;
 
 // ===== GURU =====
 use App\Http\Controllers\Guru\NotifikasiController as GuruNotifikasiController;
@@ -1019,6 +1021,13 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('convert.store');                // step 2 (submit)
         Route::get('/enrollment/{enrollment}/dokumen', [ConvertController::class, 'step3'])
             ->name('convert.step3');                // step 3
+
+        Route::post('/{candidateStudent}/convert/plan', [ConvertController::class, 'savePlan'])
+            ->name('convert.plan');
+        Route::get('/{candidateStudent}/convert/invoice', [ConvertController::class, 'invoice'])
+            ->name('convert.invoice');
+        Route::post('/{candidateStudent}/followup', [CalonSiswaController::class, 'storeFollowUp'])
+            ->name('followup');
             
     });
     
@@ -1069,6 +1078,10 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.continue');
         Route::get('/{siswa}/continue/pembayaran', [SiswaController::class, 'continuePayment'])
             ->name('siswa.continue.payment');
+        Route::post('/{siswa}/continue/pembayaran/tagihan', [SiswaController::class, 'continuePlanStore'])
+            ->name('siswa.continue.plan');  
+        Route::get('/{siswa}/continue/pembayaran/invoice', [SiswaController::class, 'continueInvoice'])
+            ->name('siswa.continue.invoice');          
         Route::post('/{siswa}/continue/pembayaran', [SiswaController::class, 'continueStore'])
             ->name('siswa.continue.store');
 
@@ -1093,6 +1106,10 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.replacement.reoffer');
         Route::post('/{siswa}/kelas-pengganti/{classSession}/batal', [SiswaController::class, 'cancelReplacement'])
             ->name('siswa.replacement.cancel');
+        Route::post('/{siswa}/kelas-pengganti/tagihan', [SiswaController::class, 'storeReplacementBill'])
+            ->name('siswa.replacement.bill');
+        Route::get('/{siswa}/kelas-pengganti/tagihan/{bill}/invoice', [SiswaController::class, 'replacementBillInvoice'])
+            ->name('siswa.replacement.bill.invoice');
     });
 
     // ENROLLMENTS
@@ -1101,6 +1118,8 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('enrollments.waiting-class-options');
         Route::patch('/{enrollment}/assign-class', [SiswaController::class, 'assignClass'])
             ->name('enrollments.assign-class');
+        Route::post('/siswa/{siswa}/follow-up', [SiswaController::class, 'storeFollowUp'])
+            ->name('siswa.followup');
     });
 
    // =========================================================
@@ -1187,6 +1206,8 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
                 ->name('program-level.program.update');
             Route::delete('/{program}', [ProgramLevelController::class, 'destroyProgram'])
                 ->name('program-level.program.destroy');
+            Route::put('/program-level/biaya', [ProgramLevelController::class, 'updateFees'])
+                ->name('program-level.biaya.update');
         });
 
         // CATEGORY
@@ -1316,8 +1337,6 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('progress-report');
     Route::post('/progress-report/remind', [ProgressReportController::class, 'remind'])
         ->name('progress-report.remind');
-    Route::patch('/progress-report/{report}/follow-up', [ProgressReportController::class, 'followUp'])
-        ->name('progress-report.follow-up');
     Route::get('/progress-report/{report}/lihat', [ProgressReportController::class, 'lihat'])
         ->name('progress-report.lihat');
     Route::get('/progress-report/{report}/unduh', [ProgressReportController::class, 'unduh'])
@@ -1369,9 +1388,11 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
 
     Route::get('/retention', [RetentionController::class, 'index'])
         ->name('retention.index');
-     Route::get('/retention/guru/{teacherId}', [RetentionController::class, 'teacher'])
+    Route::get('/retention/guru/{teacherId}', [RetentionController::class, 'teacher'])
         ->whereNumber('teacherId')
         ->name('retention.teacher');
+    Route::get('/retention/siswa', [RetentionController::class, 'students'])
+        ->name('retention.students');
 
     // REQUEST BELAJAR SISWA (Poin 10)
     Route::get('/request-belajar', [AdminStudentLearningRequestController::class, 'index'])
@@ -1388,4 +1409,20 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('training.download');
     Route::get('/training/{id}/stream', [AdminTrainingMaterialController::class, 'streamVideo'])
         ->name('training.stream');
+
+    Route::get('/follow-up-template', [FollowUpTemplateController::class, 'index'])
+        ->name('follow-up-template.index');
+    Route::post('/follow-up-template', [FollowUpTemplateController::class, 'store'])
+        ->name('follow-up-template.store');
+    Route::put('/follow-up-template/{template}', [FollowUpTemplateController::class, 'update'])
+        ->name('follow-up-template.update');
+    Route::delete('/follow-up-template/{template}', [FollowUpTemplateController::class, 'destroy'])
+        ->name('follow-up-template.destroy');
+
+    Route::post('follow-up-status', [FollowUpStatusController::class, 'store'])
+        ->name('follow-up-status.store');
+    Route::put('follow-up-status/{status}', [FollowUpStatusController::class, 'update'])
+        ->name('follow-up-status.update');
+    Route::delete('follow-up-status/{status}', [FollowUpStatusController::class, 'destroy'])
+        ->name('follow-up-status.destroy');
 });

@@ -184,7 +184,7 @@ class ClassSession extends Model
             // Ruang hanya dibandingkan untuk pertemuan di studio.
             // Home Visit tidak punya ruang.
             || (
-                $this->location_type === 'Haoyou'
+                $this->location_type === 'Studio'
                 && (string) $this->room !== (string) $p->room
             );
     }

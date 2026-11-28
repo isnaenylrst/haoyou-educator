@@ -4,11 +4,13 @@ namespace App\Http\Controllers\Admin\CalonSiswa;
 
 use App\Http\Controllers\Controller;
 use App\Models\CandidateStudent;
+use App\Models\FollowUpStatus;
 use App\Models\FollowUpTemplate;
 use App\Models\CandidateStudentAvailableSchedule;
 use App\Models\PrivatePackage;
 use App\Models\Program;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -139,8 +141,20 @@ class CalonSiswaController extends Controller
             ->orderBy('package_name')
             ->get(['id', 'package_name']);
 
+        // Template pesan WhatsApp untuk follow up calon siswa (diatur di halaman Template Follow Up)
+        $waTemplates = FollowUpTemplate::where('target', 'calon_siswa')
+            ->orderBy('id')
+            ->get(['id', 'template_name', 'message_body']);
+
+        // Status follow up diatur admin di halaman Template Follow Up
+        $followUpStatuses     = FollowUpStatus::names('calon_siswa');
+        $followUpStatusColors = FollowUpStatus::badgeMap('calon_siswa');
+
         return view('admin.calon-siswa.index', compact(
             'candidateStudents',
+            'waTemplates',
+            'followUpStatuses',
+            'followUpStatusColors',
             'totalLead',
             'trialToday',
             'konsulToday',
@@ -208,14 +222,7 @@ class CalonSiswaController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $defaultTemplate = FollowUpTemplate::where(
-                'template_name',
-                'Follow Up Lead Dingin'
-            )->first() ?? FollowUpTemplate::first();
-
-            if (!$defaultTemplate) {
-                abort(500, 'Template follow up default tidak ditemukan. Jalankan FollowUpTemplateSeeder terlebih dahulu.');
-            }
+            $defaultTemplate = $this->defaultFollowUpTemplate();
 
             $candidate->followUps()->create([
                 'follow_up_template_id' => $defaultTemplate->id,
@@ -223,13 +230,65 @@ class CalonSiswaController extends Controller
                 'followup_method' => 'Manual',
                 'note' => 'Lead baru dibuat.',
                 'next_followup' => now()->addDays(3),
-                'status' => 'Pending',
+                'status' => FollowUpStatus::defaultName('calon_siswa'),
             ]);
         });
 
         return redirect()
             ->route('admin.calon-siswa.index')
             ->with('success', 'Lead berhasil ditambahkan.');
+    }
+
+    /**
+     * Template default untuk follow up calon siswa. Kalau "Follow Up Lead Dingin" sudah diubah/dihapus
+     * lewat halaman Template Follow Up, pakai template calon siswa pertama
+     * (template untuk siswa tidak boleh terpakai di sini).
+     */
+    private function defaultFollowUpTemplate(): FollowUpTemplate
+    {
+        $template = FollowUpTemplate::where('template_name', 'Follow Up Lead Dingin')->first()
+            ?? FollowUpTemplate::where('target', 'calon_siswa')->first();
+
+        if (! $template) {
+            abort(500, 'Template follow up default tidak ditemukan. Jalankan FollowUpTemplateSeeder terlebih dahulu.');
+        }
+
+        return $template;
+    }
+
+    /**
+     * Catat follow up calon siswa dari kolom Follow Up di daftar.
+     * Status memakai daftar status calon siswa yang diatur di halaman Template Follow Up.
+     */
+    public function storeFollowUp(Request $request, CandidateStudent $candidateStudent)
+    {
+        $data = $request->validate([
+            'followup_date'         => ['nullable', 'date', 'before_or_equal:today'],
+            'next_followup'         => ['nullable', 'date', 'after_or_equal:today'],
+            'status'                => ['nullable', Rule::in(FollowUpStatus::names('calon_siswa'))],
+            'note'                  => ['nullable', 'string', 'max:500'],
+            'follow_up_template_id' => [
+                'nullable',
+                Rule::exists('follow_up_templates', 'id')->where('target', 'calon_siswa'),
+            ],
+        ], [
+            'followup_date.before_or_equal' => 'Tanggal follow up tidak boleh di masa depan.',
+            'next_followup.after_or_equal'  => 'Follow up berikutnya tidak boleh sebelum hari ini.',
+        ]);
+
+        $templateId = $data['follow_up_template_id'] ?? $this->defaultFollowUpTemplate()->id;
+        $date       = ! empty($data['followup_date']) ? Carbon::parse($data['followup_date']) : now();
+
+        $candidateStudent->followUps()->create([
+            'follow_up_template_id' => $templateId,
+            'followup_date'         => $date,
+            'followup_method'       => 'Manual',
+            'note'                  => $data['note'] ?? null,
+            'next_followup'         => $data['next_followup'] ?? $date->copy()->addDays(3),
+            'status'                => $data['status'] ?? FollowUpStatus::defaultName('calon_siswa'),
+        ]);
+
+        return back()->with('success', "Follow up {$candidateStudent->name} berhasil dicatat.");
     }
 
     /**

@@ -132,7 +132,7 @@
             }
 
             $oldTeacherId    = old('teacher_id', $draft['teacher_id'] ?? '');
-            $oldDeliveryMode = old('delivery_mode', $draft['delivery_mode'] ?? 'Offline');
+            $oldDeliveryMode = old('delivery_mode', ! empty($draft['home_visit']) ? 'Home Visit' : ($draft['delivery_mode'] ?? 'Offline'));
             $oldStartDate    = old('start_date', $draft['start_date'] ?? '');
             $oldEndDate      = old('end_date', '');
         @endphp
@@ -368,40 +368,23 @@
                             @endphp
 
                             <div class="form-field full">
-                                <label>Ajukan ke Guru</label>
-
-                                <div class="offer-modes">
-                                    @foreach ($offerModes as $value => $label)
-                                        <label class="offer-mode">
-                                            <input type="radio" name="offer_mode" value="{{ $value }}"
-                                                   {{ $oldOfferMode === $value ? 'checked' : '' }} onchange="applyOfferMode()">
-                                            <span>{{ $label }}</span>
-                                        </label>
-                                    @endforeach
-                                </div>
-
-                                <div class="offer-teacher-list" id="offer-teacher-list">
-                                    @forelse ($teachers ?? [] as $teacher)
-                                        <label class="offer-teacher" data-teacher="{{ $teacher->id }}">
-                                            <input type="checkbox" name="offer_teacher_ids[]" value="{{ $teacher->id }}"
-                                                   {{ in_array($teacher->id, $oldOfferIds, true) ? 'checked' : '' }}>
-                                            <span class="offer-teacher-name">{{ $teacher->name }}</span>
-                                            <span class="offer-teacher-tag"></span>
-                                        </label>
-                                    @empty
-                                        <span class="form-section-note" style="margin:0;">Belum ada guru aktif.</span>
-                                    @endforelse
-                                </div>
-
-                                <p class="form-section-note" id="offer-hint" style="margin-top:8px;"></p>
-                            </div>
-
-                            <div class="form-field">
                                 <label>Mode Kelas *</label>
                                 <select name="delivery_mode" id="delivery_mode" required onchange="applyPrivateState()">
                                     <option value="Offline" {{ $oldDeliveryMode === 'Offline' ? 'selected' : '' }}>Offline</option>
                                     <option value="Online" {{ $oldDeliveryMode === 'Online' ? 'selected' : '' }}>Online</option>
+                                    <option value="Home Visit" {{ $oldDeliveryMode === 'Home Visit' ? 'selected' : '' }}>Home Visit (guru ke rumah siswa)</option>
                                 </select>
+                            </div>
+
+                            {{-- Alamat tujuan guru: hanya untuk mode Home Visit (diatur applyPrivateState) --}}
+                            <div class="form-field full" id="home-visit-address-wrap" style="display:none;">
+                                <label>Alamat Home Visit *</label>
+                                <textarea name="home_visit_address" id="home_visit_address" rows="2" maxlength="500"
+                                          placeholder="Alamat lengkap rumah siswa tempat guru mengajar">{{ old('home_visit_address', ($draft ?? [])['home_visit_address'] ?? '') }}</textarea>
+                                <span class="form-section-note" style="margin-top:0;">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    Alamat ini tercetak di invoice tagihan.
+                                </span>
                             </div>
 
                             <div class="form-field">
@@ -429,6 +412,35 @@
                                     <i class="fa-solid fa-circle-info"></i>
                                     Baris awal diisi dari jadwal yang diminta calon siswa. Bentrok jadwal/ruangan dicek saat menekan "Lanjut ke Pembayaran".
                                 </span>
+                            </div>
+
+                            <div class="form-field full">
+                                <label>Ajukan ke Guru</label>
+
+                                <div class="offer-modes">
+                                    @foreach ($offerModes as $value => $label)
+                                        <label class="offer-mode">
+                                            <input type="radio" name="offer_mode" value="{{ $value }}"
+                                                   {{ $oldOfferMode === $value ? 'checked' : '' }} onchange="applyOfferMode()">
+                                            <span>{{ $label }}</span>
+                                        </label>
+                                    @endforeach
+                                </div>
+
+                                <div class="offer-teacher-list" id="offer-teacher-list">
+                                    @forelse ($teachers ?? [] as $teacher)
+                                        <label class="offer-teacher" data-teacher="{{ $teacher->id }}">
+                                            <input type="checkbox" name="offer_teacher_ids[]" value="{{ $teacher->id }}"
+                                                   {{ in_array($teacher->id, $oldOfferIds, true) ? 'checked' : '' }}>
+                                            <span class="offer-teacher-name">{{ $teacher->name }}</span>
+                                            <span class="offer-teacher-tag"></span>
+                                        </label>
+                                    @empty
+                                        <span class="form-section-note" style="margin:0;">Belum ada guru aktif.</span>
+                                    @endforelse
+                                </div>
+
+                                <p class="form-section-note" id="offer-hint" style="margin-top:8px;"></p>
                             </div>
                         </div>
 
@@ -525,6 +537,286 @@
 
         <div class="convert-layout">
 
+            {{-- ===================== KOLOM KIRI: PEMBAYARAN + EDIT FORMULIR ===================== --}}
+            <div class="payment-column">
+
+            {{-- ===================== ALUR TAGIHAN (konversi calon siswa) =====================
+                 1) skema pembayaran + diskon + catatan, 2) jatuh tempo (Edit Formulir Pendaftaran) + terbitkan invoice,
+                 3) pembayaran DP. Siswa baru dibuat saat bagian 3 disubmit; bagian 1 dan 2 disimpan sebagai draf
+                 (tabel convert_drafts) dan tetap bisa diedit kapan saja. Semua input memakai form="payment-form"
+                 supaya ikut terkirim; tombol simpan tagihan memakai formaction sendiri tanpa validasi bagian 3. --}}
+            @if (! empty($invoiceFlow))
+                @php
+                    $plan          = $draftPlan ?? null;
+                    $invoiceIssued = $plan && $plan->invoice_issued_at;
+                    $savedManual   = ($plan && is_array($plan->form_manual)) ? $plan->form_manual : [];
+                    $manualVal     = fn ($key) => old('form_manual.' . $key, $savedManual[$key] ?? '');
+                    $schemeVal     = old('payment_scheme', $plan->payment_scheme ?? 'Lunas');
+                    $discountVal   = old('discount', $plan ? $plan->discount : 0);
+                    $notesVal      = old('notes', $plan ? $plan->notes : trim(($midClassNote ?? '') . ' ' . (isset($candidateStudent) ? ($candidateStudent->notes ?? '') : '')));
+                    // Alur siswa lama (Lanjut/Tambah Program) mengirim $planUrl sendiri; alur calon siswa memakai rute convert.plan
+                    $planUrl       = $planUrl ?? route('admin.calon-siswa.convert.plan', $candidateStudent->id);
+                    // Biaya Rp0 (siswa lama) tidak perlu baris jatuh tempo
+                    $hideZero      = ! empty($hideZeroFees);
+                    $deferInvoice  = ! empty($invoiceDeferred);
+                @endphp
+
+                {{-- ---------- 1. Skema pembayaran ---------- --}}
+                <div class="card">
+                    <div class="form-section-title"><i class="fa-solid fa-sliders"></i> 1. Skema Pembayaran</div>
+
+                    <div class="form-grid">
+                        @if (isset($totalBillTermin) && $canInstallment)
+                            <div class="form-field full">
+                                <label>Skema Pembayaran *</label>
+                                <div class="form-radio-group">
+                                    <label class="form-radio">
+                                        <input type="radio" name="payment_scheme" value="Lunas" form="payment-form"
+                                               {{ $schemeVal === 'Lunas' ? 'checked' : '' }}>
+                                        <span>Lunas di awal (Rp {{ number_format($lesTotal, 0, ',', '.') }})</span>
+                                    </label>
+                                    <label class="form-radio">
+                                        <input type="radio" name="payment_scheme" value="Termin" form="payment-form"
+                                               {{ $schemeVal === 'Termin' ? 'checked' : '' }}>
+                                        <span>Termin ({{ $package->installmentTermCount() }}x, tiap {{ $package->installmentIntervalMonths() }} bulan &middot; Rp {{ number_format($lesTotalTermin, 0, ',', '.') }} total)</span>
+                                    </label>
+                                </div>
+                            </div>
+                        @endif
+
+                        <div class="form-field">
+                            <label>Diskon (Rp)</label>
+                            <input type="number" name="discount" id="discount" form="payment-form" min="0" step="0.01"
+                                   value="{{ $discountVal }}">
+                        </div>
+
+                        @if (! empty($chosenClass) && ! empty($chosenProgress))
+                            <div class="form-field full">
+                                <div class="class-progress-box {{ $chosenProgress['done'] > 0 ? '' : 'fresh' }}">
+                                    <strong>{{ $chosenClass->class_name }}</strong><br>
+                                    @if ($chosenProgress['done'] > 0)
+                                        Sudah berjalan {{ $chosenProgress['done'] }}{{ $chosenProgress['total'] ? ' dari ' . $chosenProgress['total'] : '' }} pertemuan
+                                        @if ($chosenProgress['last_date']) (terakhir {{ $chosenProgress['last_date'] }}) @endif.
+                                        Siswa baru mulai dari pertemuan ke-{{ $chosenProgress['next'] }}.
+                                    @else
+                                        Kelas ini belum memulai pertemuan.
+                                    @endif
+                                </div>
+                            </div>
+                        @endif
+
+                        <div class="form-field full">
+                            <label>Catatan Enrollment</label>
+                            <textarea name="notes" id="notes" rows="3" maxlength="1000" form="payment-form"
+                                      placeholder="Contoh: Masuk di pertengahan kelas (mulai pertemuan ke-5), berhak potongan.">{{ $notesVal }}</textarea>
+                            <span class="form-section-note" style="margin-top:0;">
+                                <i class="fa-solid fa-circle-info"></i>
+                                Catatan ini akan tercetak di invoice.
+                                @if (! empty($midClassNote)) Terisi otomatis karena kelas sudah berjalan, silakan edit kalau perlu. @endif
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                {{-- ---------- 2. Jatuh tempo (Edit Formulir Pendaftaran) + terbitkan invoice ---------- --}}
+                <div class="card" style="margin-top: 16px;">
+                    <div class="form-section-title"><i class="fa-solid fa-pen-to-square"></i> 2. Jatuh Tempo (Edit Formulir Pendaftaran)</div>
+
+                    <p class="form-section-note" style="margin-top:0;">
+                        <i class="fa-solid fa-circle-info"></i>
+                        Isi tanggal jatuh tempo tiap pembayaran. Tanggal ini tercetak di invoice tagihan dan formulir pendaftaran.
+                        Nominal pendaftaran &amp; aktivitas tetap sesuai Pengaturan, nominal termin dibagi otomatis sesuai jumlah termin.
+                        @if ($hideZero && ! empty($registrationNote))
+                            <br>{{ $registrationNote }}
+                        @endif
+                    </p>
+
+                    <div class="form-grid">
+                        @if (! $hideZero || (float) $registrationFee > 0)
+                        <div class="form-field">
+                            <label>Biaya pendaftaran: nominal</label>
+                            <input type="text" id="nominal-reg" value="Rp {{ number_format((float) $registrationFee, 0, ',', '.') }}" readonly>
+                        </div>
+                        <div class="form-field">
+                            <label>Biaya pendaftaran: jatuh tempo</label>
+                            <input type="date" form="payment-form" name="form_manual[dp_pendaftaran_tanggal]"
+                                   value="{{ $manualVal('dp_pendaftaran_tanggal') }}">
+                        </div>
+                        @endif
+
+                        @if (! $hideZero || (float) $activityFee > 0)
+                        <div class="form-field">
+                            <label>Biaya aktivitas: nominal</label>
+                            <input type="text" id="nominal-act" value="Rp {{ number_format((float) $activityFee, 0, ',', '.') }}" readonly>
+                        </div>
+                        <div class="form-field">
+                            <label>Biaya aktivitas: jatuh tempo</label>
+                            <input type="date" form="payment-form" name="form_manual[dp_aktivitas_tanggal]"
+                                   value="{{ $manualVal('dp_aktivitas_tanggal') }}">
+                        </div>
+                        @endif
+
+                        {{-- Home Visit (kelas private baru) ditagihkan bersama pendaftaran dan aktivitas --}}
+                        @if (! empty($homeVisit))
+                            <div class="form-field">
+                                <label>
+                                    Biaya Home Visit: nominal
+                                    ({{ (int) ($package->total_meetings ?? 0) }} pertemuan &times;
+                                    Rp{{ number_format(\App\Services\ExtraFeeService::FEE_HOME_VISIT, 0, ',', '.') }})
+                                </label>
+                                <input type="text" id="home_visit_fee" readonly
+                                       value="Rp {{ number_format($homeVisitTotal, 0, ',', '.') }}">
+                            </div>
+                            <div class="form-field">
+                                <label>Biaya Home Visit: jatuh tempo</label>
+                                <input type="date" form="payment-form" name="form_manual[dp_home_visit_tanggal]"
+                                       value="{{ $manualVal('dp_home_visit_tanggal') }}">
+                            </div>
+                        @endif
+                    </div>
+
+                    {{-- Jumlah termin: hanya tampil kalau skema Termin dipilih (diatur JS) --}}
+                    <div class="form-grid">
+                        <div class="form-field" id="manual-termin-count">
+                            <label>Jumlah Termin</label>
+                            <input type="number" id="termin-count-input" step="1" readonly
+                                   value="{{ method_exists($package, 'installmentTermCount') ? ($package->installmentTermCount() ?? 3) : 3 }}">
+                            <span class="form-section-note" style="margin-top:6px;">
+                                <i class="fa-solid fa-circle-info"></i>
+                                Jumlah termin mengikuti paket dan tidak bisa diubah di sini (atur di Program &amp; Level).
+                            </span>
+                        </div>
+                    </div>
+
+                    @for ($n = 1; $n <= \App\Services\PaymentInstallmentService::TERMIN_MAX; $n++)
+                        @php
+                            $dateField = $n === 1 ? 'termin1_lunas_tanggal' : "termin{$n}_tanggal";
+                            $rowLabel  = $n === 1 ? 'Termin 1 / Lunas' : 'Termin ' . $n;
+                        @endphp
+                        <div class="form-grid" id="manual-termin{{ $n }}">
+                            <div class="form-field">
+                                <label>{{ $rowLabel }}: nominal</label>
+                                <input type="text" id="nominal-termin{{ $n }}" value="" readonly>
+                            </div>
+                            <div class="form-field">
+                                <label>{{ $rowLabel }}: jatuh tempo</label>
+                                <input type="date" form="payment-form" name="form_manual[{{ $dateField }}]"
+                                       value="{{ $manualVal($dateField) }}">
+                            </div>
+                        </div>
+                    @endfor
+
+                    <p class="form-section-note">
+                        <i class="fa-solid fa-circle-info"></i>
+                        @if ($deferInvoice)
+                            Klik <strong>Simpan Tagihan</strong> untuk menyimpan skema, diskon, catatan, dan jatuh tempo.
+                            Invoice terbit otomatis setelah DP dicatat di bagian 3 dan bisa diunduh di halaman berikutnya.
+                        @elseif ($invoiceIssued)
+                            Invoice tagihan <strong>{{ $plan->invoice_number }}</strong> sudah terbit
+                            ({{ $plan->invoice_issued_at->format('d/m/Y H:i') }}). Perubahan yang disimpan otomatis ikut tampil di invoice.
+                        @else
+                            Kalau data sudah fix, klik <strong>Terbitkan Invoice</strong> (semua jatuh tempo harus terisi).
+                            {{ $personLabel ?? 'Calon siswa' }} belum perlu membayar, admin boleh keluar dari halaman ini dan melanjutkannya nanti.
+                        @endif
+                    </p>
+
+                    <div class="form-footer" style="margin-top:12px;">
+                        <button type="submit" form="payment-form" formaction="{{ $planUrl }}" formnovalidate class="btn btn-secondary">
+                            <i class="fa-solid fa-floppy-disk"></i> {{ $invoiceIssued ? 'Simpan Perubahan' : 'Simpan Tagihan' }}
+                        </button>
+                        @if (! $deferInvoice)
+                        <button type="submit" form="payment-form" formaction="{{ $planUrl }}" formnovalidate
+                                name="issue" value="1" class="btn btn-primary">
+                            <i class="fa-solid fa-file-invoice"></i> {{ $invoiceIssued ? 'Simpan & Perbarui Invoice' : 'Terbitkan Invoice' }}
+                        </button>
+                        @endif
+                        @if ($invoiceIssued && ! $deferInvoice)
+                            <a href="{{ $invoiceUrl ?? route('admin.calon-siswa.convert.invoice', $candidateStudent->id) }}" target="_blank" class="btn btn-secondary">
+                                <i class="fa-solid fa-file-pdf"></i> Lihat Invoice
+                            </a>
+                        @endif
+                    </div>
+                </div>
+
+                {{-- ---------- 3. Pembayaran DP (diisi setelah calon siswa membayar) ---------- --}}
+                <div class="card" style="margin-top: 16px;">
+                    <form action="{{ $formAction ?? route('admin.calon-siswa.convert.store', $candidateStudent->id) }}"
+                          method="POST" enctype="multipart/form-data"
+                          id="payment-form"
+                          data-base="{{ (float) $totalBill }}"
+                          data-base-termin="{{ isset($totalBillTermin) ? (float) $totalBillTermin : '' }}"
+                          data-les-lunas="{{ isset($lesTotal) ? (float) $lesTotal : '' }}"
+                          data-les-termin="{{ isset($lesTotalTermin) ? (float) $lesTotalTermin : '' }}"
+                          data-installment="{{ $canInstallment ? 1 : 0 }}"
+                          data-reg-fee="{{ (float) ($registrationFee ?? 0) }}"
+                          data-act-fee="{{ (float) ($activityFee ?? 0) }}"
+                          data-hv-fee="{{ (float) ($homeVisitTotal ?? 0) }}"
+                          data-hv-per="{{ \App\Services\ExtraFeeService::FEE_HOME_VISIT }}"
+                          data-settlement="0">
+                        @csrf
+
+                        <div class="form-section-title"><i class="fa-solid fa-money-bill-wave"></i> 3. Pembayaran DP</div>
+
+                        <p class="form-section-note" style="margin-top:0;">
+                            <i class="fa-solid fa-circle-info"></i>
+                            @if ($hideZero)
+                                Isi bagian ini setelah pembayaran diterima. Program {{ ! empty($additional) ? 'tambahan' : 'berikutnya' }} dibuat saat DP dicatat.
+                            @else
+                                Isi bagian ini setelah calon siswa membayar. Akun siswa baru dibuat saat DP dicatat.
+                            @endif
+                        </p>
+
+                        <div class="form-grid">
+                            <div class="form-field">
+                                <label>Nominal Dibayar *</label>
+                                <input type="number" name="amount_paid" id="amount_paid" step="0.01" required min="1"
+                                       value="{{ old('amount_paid') }}">
+                                <span class="form-section-note" style="margin-top:6px;">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    <span id="payment-plan">Isi nominal DP untuk melihat rencana pembayaran. Minimal DP <strong>Rp {{ number_format(max((float) ($registrationFee ?: ($activityFee ?? 0)), 1), 0, ',', '.') }}</strong>.</span>
+                                </span>
+                            </div>
+
+                            <div class="form-field">
+                                <label>Metode Pembayaran *</label>
+                                <select name="payment_method" required>
+                                    <option value="">Pilih Metode</option>
+                                    @foreach (['Transfer Bank', 'Cash', 'QRIS'] as $method)
+                                        <option value="{{ $method }}" {{ old('payment_method') === $method ? 'selected' : '' }}>
+                                            {{ $method }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                            </div>
+
+                            <div class="form-field">
+                                <label>Tanggal Pembayaran *</label>
+                                <input type="date" name="payment_date" required max="{{ now()->toDateString() }}"
+                                       value="{{ old('payment_date', now()->toDateString()) }}">
+                            </div>
+
+                            <div class="form-field full">
+                                <label>Bukti Pembayaran * (JPG, PNG, atau PDF, maks 4 MB)</label>
+                                <input type="file" name="proof" accept=".jpg,.jpeg,.png,.pdf" required>
+                            </div>
+                        </div>
+
+                        <p class="form-section-note">
+                            <i class="fa-solid fa-circle-info"></i>
+                            Pembayaran pertama dicatat sebagai DP (minimal sebesar biaya pendaftaran). Sisanya dibayar setelah siswa aktif,
+                            sesuai skema Lunas (sekali bayar) atau Termin (jumlah termin mengikuti paket).
+                        </p>
+                    </form>
+                </div>
+
+                <div class="form-footer">
+                    <a href="{{ $cancelUrl ?? route('admin.calon-siswa.index') }}" class="btn btn-secondary">Keluar</a>
+                    <button type="submit" form="payment-form" class="btn btn-primary">
+                        <i class="fa-solid fa-check"></i> {{ $submitLabel ?? 'Simpan & Konversi Jadi Siswa' }}
+                    </button>
+                </div>
+
+            @else
             {{-- ===================== FORM PEMBAYARAN ===================== --}}
             <div class="card">
                 <form action="{{ $formAction ?? route('admin.calon-siswa.convert.store', $candidateStudent->id) }}"
@@ -537,6 +829,8 @@
                       data-installment="{{ $canInstallment ? 1 : 0 }}"
                       data-reg-fee="{{ (float) ($registrationFee ?? 0) }}"
                       data-act-fee="{{ (float) ($activityFee ?? 0) }}"
+                          data-hv-fee="{{ (float) ($homeVisitTotal ?? 0) }}"
+                          data-hv-per="{{ \App\Services\ExtraFeeService::FEE_HOME_VISIT }}"
                       data-settlement="{{ ! empty($settlement) ? 1 : 0 }}">
                     @csrf
 
@@ -557,7 +851,7 @@
                                     <label class="form-radio">
                                         <input type="radio" name="payment_scheme" value="Termin"
                                                {{ old('payment_scheme') === 'Termin' ? 'checked' : '' }}>
-                                        <span>Termin (Rp {{ number_format($lesTotalTermin, 0, ',', '.') }} total)</span>
+                                        <span>Termin ({{ $package->installmentTermCount() }}x, tiap {{ $package->installmentIntervalMonths() }} bulan &middot; Rp {{ number_format($lesTotalTermin, 0, ',', '.') }} total)</span>
                                     </label>
                                 </div>
                             </div>
@@ -598,6 +892,19 @@
                         @else
                             {{-- pelunasan tidak memakai diskon; input tetap ada karena dibaca JS --}}
                             <input type="hidden" name="discount" id="discount" value="0">
+                        @endif
+
+                        {{-- Home visit dipilih di step 1; nominalnya otomatis (jumlah pertemuan x tarif), tidak bisa diubah --}}
+                        @if (! empty($homeVisit) && empty($settlement))
+                            <div class="form-field full">
+                                <label>
+                                    Biaya Home Visit
+                                    ({{ (int) ($package->total_meetings ?? 0) }} pertemuan &times;
+                                    Rp{{ number_format(\App\Services\ExtraFeeService::FEE_HOME_VISIT, 0, ',', '.') }})
+                                </label>
+                                <input type="text" id="home_visit_fee" readonly
+                                       value="Rp{{ number_format($homeVisitTotal, 0, ',', '.') }}">
+                            </div>
                         @endif
 
                         {{-- Catatan enrollment: konversi calon siswa dan lanjut program (tidak untuk pelunasan) --}}
@@ -663,19 +970,90 @@
                             @endif
                         @else
                             Pembayaran pertama dicatat sebagai DP (minimal sebesar biaya pendaftaran). Sisanya dibayar setelah siswa aktif,
-                            sesuai skema Lunas (sekali bayar) atau Termin (3 kali).
+                            sesuai skema Lunas (sekali bayar) atau Termin (jumlah termin mengikuti paket).
                         @endif
                     </p>
 
-                    <div class="form-footer">
-                        <a href="{{ $cancelUrl ?? route('admin.calon-siswa.index') }}" class="btn btn-secondary">Batal</a>
-                        <button type="submit" class="btn btn-primary">
-                            <i class="fa-solid fa-check"></i>
-                            {{ isset($formAction) ? 'Simpan Pembayaran' : 'Simpan & Konversi Jadi Siswa' }}
-                        </button>
-                    </div>
                 </form>
             </div>
+
+            {{-- ===================== EDIT FORMULIR (khusus konversi calon siswa reguler) =====================
+                 Input memakai atribut form="payment-form" supaya ikut terkirim bersama form pembayaran di atas.
+                 Jumlah termin dikunci mengikuti paket (Program & Level) dan menentukan pembagian nominal termin secara otomatis (sistem & formulir).
+                 Nominal pendaftaran & aktivitas tetap (dari Pengaturan). Tanggal diisi manual; kosong = otomatis. --}}
+            @if (! $isContinueFlow && ! $isPrivate)
+                <div class="card" style="margin-top: 16px;">
+                    <div class="form-section-title"><i class="fa-solid fa-pen-to-square"></i> Edit Formulir Pendaftaran</div>
+
+                    <p class="form-section-note" style="margin-top:0;">
+                        <i class="fa-solid fa-circle-info"></i>
+                        Opsional. Nominal pendaftaran &amp; aktivitas tetap sesuai Pengaturan. Isi tanggal pembayarannya;
+                        tanggal yang dikosongkan diisi tangan di formulir.
+                    </p>
+
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label>Biaya pendaftaran: nominal</label>
+                            <input type="text" value="Rp {{ number_format((float) $registrationFee, 0, ',', '.') }}" readonly>
+                        </div>
+                        <div class="form-field">
+                            <label>Biaya pendaftaran: tanggal dibayar</label>
+                            <input type="date" form="payment-form" name="form_manual[dp_pendaftaran_tanggal]"
+                                   value="{{ old('form_manual.dp_pendaftaran_tanggal') }}">
+                        </div>
+
+                        <div class="form-field">
+                            <label>Biaya aktivitas: nominal</label>
+                            <input type="text" value="Rp {{ number_format((float) $activityFee, 0, ',', '.') }}" readonly>
+                        </div>
+                        <div class="form-field">
+                            <label>Biaya aktivitas: tanggal dibayar</label>
+                            <input type="date" form="payment-form" name="form_manual[dp_aktivitas_tanggal]"
+                                   value="{{ old('form_manual.dp_aktivitas_tanggal') }}">
+                        </div>
+                    </div>
+
+                    {{-- Jumlah termin: hanya tampil kalau skema Termin dipilih (diatur JS di bawah) --}}
+                    <div class="form-grid">
+                        <div class="form-field" id="manual-termin-count">
+                            <label>Jumlah Termin</label>
+                            {{-- Dikunci mengikuti paket. Server menghitung sendiri dari paket, input ini hanya tampilan & dibaca JS. --}}
+                            <input type="number" id="termin-count-input" step="1" readonly
+                                   value="{{ method_exists($package, 'installmentTermCount') ? ($package->installmentTermCount() ?? 3) : 3 }}">
+                            <span class="form-section-note" style="margin-top:6px;">
+                                <i class="fa-solid fa-circle-info"></i>
+                                Jumlah termin mengikuti paket dan tidak bisa diubah di sini (atur di Program &amp; Level).
+                                Sisa biaya les dibagi rata sesuai jumlah termin, di sistem pembayaran dan di formulir.
+                            </span>
+                        </div>
+                    </div>
+
+                    {{-- Tanggal per termin. Termin 1 juga dipakai sebagai kolom Lunas; Termin 2 dst. tampil sesuai jumlah termin (JS) --}}
+                    <div class="form-grid">
+                        @for ($n = 1; $n <= \App\Services\PaymentInstallmentService::TERMIN_MAX; $n++)
+                            @php $dateField = $n === 1 ? 'termin1_lunas_tanggal' : "termin{$n}_tanggal"; @endphp
+                            <div class="form-field" id="manual-termin{{ $n }}">
+                                <label>{{ $n === 1 ? 'Termin 1 / Lunas' : 'Termin ' . $n }}: tanggal</label>
+                                <input type="date" form="payment-form" name="form_manual[{{ $dateField }}]"
+                                       value="{{ old('form_manual.' . $dateField) }}">
+                            </div>
+                        @endfor
+                    </div>
+                </div>
+            @endif
+
+            {{-- Tombol simpan di bawah kedua card; form="payment-form" mengaitkannya ke form pembayaran --}}
+            <div class="form-footer">
+                <a href="{{ $cancelUrl ?? route('admin.calon-siswa.index') }}" class="btn btn-secondary">Batal</a>
+                <button type="submit" form="payment-form" class="btn btn-primary">
+                    <i class="fa-solid fa-check"></i>
+                    {{ isset($formAction) ? 'Simpan Pembayaran' : 'Simpan & Konversi Jadi Siswa' }}
+                </button>
+            </div>
+
+            @endif
+
+            </div>{{-- /payment-column --}}
 
             {{-- ===================== RINGKASAN TAGIHAN ===================== --}}
             <div class="card">
@@ -734,6 +1112,16 @@
                                 <div class="bill-row">
                                     <span>Biaya aktivitas</span>
                                     <span>Rp {{ number_format($activityFee, 0, ',', '.') }}</span>
+                                </div>
+                            @endif
+
+                            @if (! empty($homeVisit) && ($homeVisitTotal ?? 0) > 0)
+                                <div class="bill-row">
+                                    <span>
+                                        Biaya Home Visit
+                                        <br><small style="color:#9ca3af;">{{ (int) ($package->total_meetings ?? 0) }} pertemuan &times; Rp{{ number_format(\App\Services\ExtraFeeService::FEE_HOME_VISIT, 0, ',', '.') }}</small>
+                                    </span>
+                                    <span>Rp {{ number_format($homeVisitTotal, 0, ',', '.') }}</span>
                                 </div>
                             @endif
 
@@ -1034,7 +1422,7 @@
             <input type="time" name="schedules[${i}][end_time]" required>
             <div class="room-wrap">
                 <input type="text" class="js-room" name="schedules[${i}][room]"
-                       list="room-suggestions" placeholder="Ruangan" maxlength="255" autocomplete="off">
+                       list="room-suggestions" placeholder="Ruangan (opsional)" maxlength="255" autocomplete="off">
             </div>
             <button type="button" class="schedule-remove" title="Hapus jadwal" onclick="removeScheduleRow(this)">
                 <i class="fa-solid fa-xmark"></i>
@@ -1269,7 +1657,11 @@
      */
     function applyPrivateState() {
         const isPrivate = document.querySelector('input[name="package_type"]:checked').value === 'private';
-        const online = document.getElementById('delivery_mode').value === 'Online';
+        const mode = document.getElementById('delivery_mode').value;
+        // Online dan Home Visit tidak memakai ruangan studio (server mengisi otomatis)
+        const online = mode === 'Online' || mode === 'Home Visit';
+        const hvHint = document.getElementById('home-visit-hint');
+        if (hvHint) hvHint.style.display = mode === 'Home Visit' ? '' : 'none';
         const box = document.getElementById('private-class-fields');
 
         // Mode gabung kelas (hanya ada di konversi calon siswa): form kelas baru disembunyikan & dinonaktifkan
@@ -1288,6 +1680,16 @@
         // Kartu jadwal terpisah: tampil hanya untuk Private + buat kelas baru (bukan gabung kelas)
         box.style.display = (isPrivate && ! joining) ? '' : 'none';
 
+        // Alamat Home Visit: tampil dan wajib hanya untuk private kelas baru (bukan gabung kelas) dengan mode Home Visit
+        const hvAddressWrap = document.getElementById('home-visit-address-wrap');
+        const hvAddress = document.getElementById('home_visit_address');
+        const needsHvAddress = isPrivate && ! joining && mode === 'Home Visit';
+        if (hvAddressWrap) hvAddressWrap.style.display = needsHvAddress ? '' : 'none';
+        if (hvAddress) {
+            hvAddress.required = needsHvAddress;
+            hvAddress.disabled = ! needsHvAddress;
+        }
+
         // Materi permintaan siswa: hanya untuk paket private
         const material = document.getElementById('requested_material');
         if (material) {
@@ -1298,7 +1700,7 @@
         box.querySelectorAll('select, input').forEach(el => {
             if (el.classList.contains('js-room')) {
                 el.disabled = ! isPrivate || joining || online;
-                el.required = isPrivate && ! joining && ! online;
+                el.required = false; // ruangan tidak wajib untuk kelas private (diisi nanti lewat Ubah Jadwal)
                 el.closest('.room-wrap').style.display = online ? 'none' : '';
                 el.closest('.schedule-row').classList.toggle('no-room', online);
             } else {
@@ -1573,6 +1975,8 @@
         const hasTermin     = ! isNaN(baseTermin);
         const regFee        = parseFloat(form.dataset.regFee) || 0;
         const actFee        = parseFloat(form.dataset.actFee) || 0;
+        const hvFee         = parseFloat(form.dataset.hvFee) || 0;
+        const hvPer         = parseFloat(form.dataset.hvPer) || 0;
         const isSettlement  = form.dataset.settlement === '1';
         const discountInput = document.getElementById('discount');
         const amountInput   = document.getElementById('amount_paid');
@@ -1589,22 +1993,31 @@
             return hasTermin && checked && checked.value === 'Termin';
         }
 
+        // Jumlah termin pilihan admin di card "Edit Formulir" (default 3; card tidak ada di alur lain)
+        function terminCount() {
+            const el = document.getElementById('termin-count-input');
+            const n = el ? parseInt(el.value, 10) : 3;
+            return Number.isFinite(n) ? Math.min(Math.max(n, {{ \App\Services\PaymentInstallmentService::TERMIN_MIN }}), {{ \App\Services\PaymentInstallmentService::TERMIN_MAX }}) : 3;
+        }
+
         // Sama dengan PaymentInstallmentService: minimal DP = biaya pendaftaran (kalau tidak ada: biaya aktivitas)
         function minimumDown(totalBill) {
             const min = regFee > 0 ? regFee : actFee;
             return Math.min(Math.max(min, 1), Math.max(totalBill, 1));
         }
 
-        // Sebar uang masuk: pendaftaran, aktivitas, lalu biaya les (sama dengan PaymentInstallmentService::allocate)
+        // Sebar uang masuk: pendaftaran, aktivitas, Home Visit, lalu biaya les (sama dengan PaymentInstallmentService::allocate)
         function allocate(amount, totalBill) {
-            const lesNet = Math.max(totalBill - regFee - actFee, 0);
+            const lesNet = Math.max(totalBill - regFee - actFee - hvFee, 0);
             const feeDue = totalBill - lesNet;
             const regDue = Math.min(regFee, feeDue);
-            const actDue = feeDue - regDue;
+            const actDue = Math.min(actFee, feeDue - regDue);
+            const hvDue  = Math.max(feeDue - regDue - actDue, 0);
             const toReg  = Math.min(amount, regDue);
             const toAct  = Math.min(amount - toReg, actDue);
-            const toLes  = amount - toReg - toAct;
-            return { toReg, toAct, toLes, actUnpaid: actDue - toAct, lesRemaining: Math.max(lesNet - toLes, 0) };
+            const toHv   = Math.min(amount - toReg - toAct, hvDue);
+            const toLes  = amount - toReg - toAct - toHv;
+            return { toReg, toAct, toHv, hvDue, toLes, actUnpaid: actDue - toAct, lesRemaining: Math.max(lesNet - toLes, 0) };
         }
 
         function renderPlan() {
@@ -1631,7 +2044,16 @@
             let html = '<strong>Rencana pembayaran</strong><br>'
                 + 'DP ' + rupiah(amount) + ' &rarr; pendaftaran ' + rupiah(a.toReg)
                 + (a.toAct > 0 ? ', aktivitas ' + rupiah(a.toAct) : '')
+                + (a.toHv > 0 ? ', Home Visit ' + rupiah(a.toHv) : '')
                 + (a.toLes > 0 ? ', biaya les ' + rupiah(a.toLes) : '') + '.<br>';
+
+            // Home Visit: Rp50.000 menutup satu pertemuan, sisanya tetap Belum Lunas
+            if (a.hvDue > 0 && hvPer > 0) {
+                const meetings = Math.round(hvFee / hvPer);
+                const closed   = a.toHv >= a.hvDue - 0.005 ? meetings : Math.min(meetings, Math.floor((a.toHv + 0.005) / hvPer));
+                html += 'Home Visit: <strong>' + closed + ' dari ' + meetings + ' pertemuan lunas</strong>'
+                    + (closed < meetings ? ' <span style="color:#d00;font-weight:bold;">(Belum Lunas, sisa ' + rupiah(a.hvDue - a.toHv) + ')</span>' : '') + '.<br>';
+            }
 
             if (amount >= total - 0.005) {
                 planBox.innerHTML = html + 'Tagihan <strong>lunas</strong>, tidak ada pembayaran berikutnya.';
@@ -1639,8 +2061,13 @@
             }
 
             if (isTermin()) {
-                const base = Math.floor(a.lesRemaining / 3);
-                const parts = [base + a.actUnpaid, base, a.lesRemaining - 2 * base];
+                const n = terminCount();
+                const base = Math.floor(a.lesRemaining / n);
+                const parts = [];
+                for (let i = 0; i < n; i++) {
+                    parts.push(i === n - 1 ? a.lesRemaining - (n - 1) * base : base);
+                }
+                parts[0] += a.actUnpaid;
                 const rows = [];
                 parts.forEach((v, i) => { if (v > 0) rows.push('Termin ' + (i + 1) + ': ' + rupiah(v)); });
                 html += rows.join(' &middot; ')
@@ -1676,6 +2103,17 @@
 
             if (! amountInput.readOnly) amountInput.min = minDp;
 
+            // Card "Edit Formulir": jumlah termin & tanggal Termin 2 dst. hanya untuk skema Termin, sebanyak jumlah termin
+            const showTermin = isTermin();
+            const showBox = (id, visible) => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = visible ? '' : 'none';
+            };
+            showBox('manual-termin-count', showTermin);
+            for (let t = 2; t <= {{ \App\Services\PaymentInstallmentService::TERMIN_MAX }}; t++) {
+                showBox('manual-termin' + t, showTermin && t <= terminCount());
+            }
+
             renderPlan();
         }
 
@@ -1684,9 +2122,62 @@
         amountInput.addEventListener('input', renderPlan);
 
         document.querySelectorAll('input[name="payment_scheme"]').forEach(r => r.addEventListener('change', recalc));
+        const terminCountInput = document.getElementById('termin-count-input');
+        if (terminCountInput) {
+            terminCountInput.addEventListener('input', recalc);
+            terminCountInput.addEventListener('change', recalc);
+        }
         discountInput.addEventListener('input', recalc);
         recalc();
     });
+
+    /* Nominal tiap pembayaran di bagian jatuh tempo: mengikuti skema dan diskon (rumus sama dengan PaymentInstallmentService) */
+    (function () {
+        const form = document.getElementById('payment-form');
+        // nominal-reg bisa tidak ada (siswa lama: biaya pendaftaran Rp0 disembunyikan), jadi patokannya baris Termin 1 / Lunas
+        if (! form || ! document.getElementById('nominal-termin1')) return;
+
+        const MAX_TERMIN = {{ \App\Services\PaymentInstallmentService::TERMIN_MAX }};
+        const num = v => parseFloat(v) || 0;
+        const rp  = n => 'Rp ' + Math.round(n).toLocaleString('id-ID');
+        const put = (id, v) => { const e = document.getElementById(id); if (e) e.value = rp(v); };
+
+        function updateDueNominals() {
+            const reg = num(form.dataset.regFee);
+            const act = num(form.dataset.actFee);
+            const schemeEl = document.querySelector('input[name="payment_scheme"]:checked');
+            const termin = !! (schemeEl && schemeEl.value === 'Termin' && form.dataset.lesTermin !== '');
+            const les = termin ? num(form.dataset.lesTermin) : num(form.dataset.lesLunas);
+            const discountEl = document.getElementById('discount');
+            const discount = discountEl ? num(discountEl.value) : 0;
+
+            // Diskon mengurangi biaya les dulu (sama dengan PaymentInstallmentService::componentsDue)
+            const hv     = num(form.dataset.hvFee);
+            const total  = Math.max(reg + act + hv + les - discount, 0);
+            const lesNet = Math.max(total - reg - act - hv, 0);
+            const feeDue = total - lesNet;
+            const regDue = Math.min(reg, feeDue);
+            const actDue = Math.min(act, feeDue - regDue);
+
+            put('nominal-reg', regDue);
+            put('nominal-act', actDue);
+            put('home_visit_fee', feeDue - regDue - actDue);
+
+            const countEl = document.getElementById('termin-count-input');
+            const count = termin ? (parseInt(countEl ? countEl.value : '3', 10) || 3) : 1;
+            const base = Math.floor(lesNet / count);
+
+            for (let n = 1; n <= MAX_TERMIN; n++) {
+                // Termin terakhir menyerap selisih pembulatan
+                put('nominal-termin' + n, n > count ? 0 : (n === count ? lesNet - (count - 1) * base : base));
+            }
+        }
+
+        document.querySelectorAll('input[name="payment_scheme"]').forEach(r => r.addEventListener('change', updateDueNominals));
+        const discountInput = document.getElementById('discount');
+        if (discountInput) discountInput.addEventListener('input', updateDueNominals);
+        updateDueNominals();
+    })();
 </script>
 @endpush
 @endif

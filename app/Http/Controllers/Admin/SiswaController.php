@@ -4,14 +4,19 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\CandidateStudent;
+use App\Models\EnrollmentFollowUp;
 use App\Models\ClassEnrollment;
 use App\Models\ClassModel;
 use App\Models\ClassSchedule;
 use App\Models\ClassSession;
+use App\Models\ConvertDraft;
+use App\Models\FollowUpStatus;
+use App\Models\FollowUpTemplate;
 use App\Models\PrivatePackage;
 use App\Models\Program;
 use App\Models\ProgramLevel;
 use App\Models\ProgramPackage;
+use App\Models\ReplacementBill;
 use App\Models\Setting;
 use App\Models\Student;
 use App\Models\Teacher;
@@ -24,8 +29,12 @@ use App\Services\ClassScheduleService;
 use App\Services\ClassSessionService;
 use App\Services\ClassSessionOfferService;
 use App\Services\ExtraFeeService;
+use App\Services\InvoiceNumberService;
+use App\Services\InvoiceService;
+use App\Services\EnrollmentExpiryService;
 use App\Services\PaymentInstallmentService;
 use App\Services\PointService;
+use App\Services\RegistrationFormService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +46,12 @@ use Illuminate\Validation\ValidationException;
 class SiswaController extends Controller
 {
     private const CONTINUE_DRAFT = 'continue_draft.';
+
+    // Rencana tagihan step 2 (skema, diskon, catatan, jatuh tempo) Lanjut/Tambah Program, disimpan di session
+    private const CONTINUE_PLAN = 'continue_plan.';
+
+    // Penanda "Tambah Program": siswa mengikuti program kedua bersamaan, bukan lanjut ke program berikutnya
+    private const ADDITIONAL_FLAG = 'continue_additional.';
     private const ATTENDED_STATUSES = ['Present', 'Late'];
     private const PAYMENT_METHODS = ['Transfer Bank', 'Cash', 'QRIS'];
 
@@ -52,6 +67,12 @@ class SiswaController extends Controller
                 'activeEnrollment.class.schedules',
                 'activeEnrollment.programPackage.program',
                 'activeEnrollment.privatePackage',
+                // Siswa bisa mengikuti lebih dari satu program: semua program aktif tampil di tabel
+                'activeEnrollments.class.programPackage.program',
+                'activeEnrollments.class.programPackage.category',
+                'activeEnrollments.programPackage.program',
+                'activeEnrollments.programPackage.category',
+                'activeEnrollments.privatePackage',
             ]);
 
         if ($request->filled('search')) {
@@ -70,16 +91,34 @@ class SiswaController extends Controller
             $query->where('status', $request->status);
         }
 
+        // Filter tanggal bergabung. Kartu "Siswa Baru" memakai rentang ini (default: bulan ini).
+        [$start, $end, $hasRange] = $this->joinRange($request);
+
+        if ($hasRange || $request->boolean('baru')) {
+            $query->whereDate('join_date', '>=', $start->toDateString())
+                  ->whereDate('join_date', '<=', $end->toDateString());
+        }
+
         // Filter program mengikuti kolom Program di tabel:
         // angka = id kategori program (mis. Maochong, dari level siswa), 'private' = siswa paket private
         if ($request->filled('program')) {
             $program = $request->program;
 
+            // Siswa bisa mengikuti lebih dari satu program: cocok kalau SALAH SATU program aktifnya sesuai filter
             if ($program === 'private') {
-                $query->whereHas('activeEnrollment', fn ($q) => $q->whereNotNull('private_package_id'));
+                $query->whereHas('activeEnrollments', fn ($q) => $q->whereNotNull('private_package_id'));
             } else {
-                $query->whereHas('currentLevel', fn ($q) => $q->where('category_id', $program))
-                      ->whereDoesntHave('activeEnrollment', fn ($q) => $q->whereNotNull('private_package_id'));
+                $query->where(function ($w) use ($program) {
+                    $w->whereHas('activeEnrollments', fn ($q) => $q
+                        ->whereNull('private_package_id')
+                        ->where(fn ($e) => $e
+                            ->whereHas('programPackage', fn ($p) => $p->where('category_id', $program))
+                            ->orWhereHas('class.programPackage', fn ($p) => $p->where('category_id', $program))))
+                      // Tanpa program aktif (cuti/lulus, data lama): memakai level siswa seperti sebelumnya
+                      ->orWhere(fn ($x) => $x
+                        ->whereDoesntHave('activeEnrollments')
+                        ->whereHas('currentLevel', fn ($l) => $l->where('category_id', $program)));
+                });
             }
         }
 
@@ -95,50 +134,106 @@ class SiswaController extends Controller
         $attendedMap = $this->attendedByStudentClass($students->pluck('id'));
         $absentMap   = $this->absentByStudentClass($students->pluck('id'));
         $heldMap     = $this->heldByClass(
-            $students->map(fn ($s) => $s->activeEnrollment?->class_id)->filter()->unique()->values()
+            $students->flatMap(fn ($s) => $s->activeEnrollments->pluck('class_id'))->filter()->unique()->values()
         );
 
         // Opsi dropdown filter: kategori program, sama seperti yang tampil di kolom Program
         $categories = DB::table('program_categories')->orderBy('category_name')->get(['id', 'category_name']);
 
-        $stats = $this->getStats();
+        $stats = $this->getStats($start, $end);
 
-        return view('admin.siswa.siswa', compact('students', 'categories', 'stats', 'attendedMap', 'absentMap', 'heldMap'));
+        // Follow up lanjut program: yang dicatat di enrollment terakhir tiap siswa
+        $latestEnrollmentIds = $students->getCollection()
+            ->mapWithKeys(fn ($s) => [$s->id => $s->enrollments->sortByDesc('id')->first()?->id])
+            ->filter();
+
+        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $latestEnrollmentIds->values())
+            ->orderByDesc('id')
+            ->get()
+            ->groupBy('enrollment_id')
+            ->map(fn ($rows) => $rows->first());
+
+        // Status follow up diatur admin di halaman Template Follow Up
+        $followUpStatuses     = FollowUpStatus::names('siswa');
+        $followUpStatusColors = FollowUpStatus::badgeMap('siswa');
+
+        // Template pesan WhatsApp untuk follow up siswa (diatur di halaman Template Follow Up)
+        $waTemplates = FollowUpTemplate::where('target', 'siswa')
+            ->orderBy('id')
+            ->get(['id', 'template_name', 'status_trigger', 'message_body']);
+
+        $rangeLabel = ($start->isSameMonth($end) && $start->isSameDay($start->copy()->startOfMonth()) && $end->isSameDay($end->copy()->endOfMonth()))
+            ? $start->translatedFormat('F Y')
+            : $start->translatedFormat('d M Y') . ' – ' . $end->translatedFormat('d M Y');
+
+        return view('admin.siswa.siswa', compact(
+            'students', 'categories', 'stats', 'attendedMap', 'absentMap', 'heldMap',
+            'latestEnrollmentIds', 'followUps', 'followUpStatuses', 'followUpStatusColors', 'waTemplates', 'rangeLabel'
+        ));
     }
 
-    private function getStats(): array
+    /** Rentang tanggal bergabung: ?dari=Y-m-d&sampai=Y-m-d. Tanpa input = bulan ini ($hasRange false). */
+    private function joinRange(Request $request): array
     {
-        $totalActive = Student::where('status', 'Active')->count();
+        $request->validate([
+            'dari'   => ['nullable', 'date_format:Y-m-d'],
+            'sampai' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:dari'],
+        ]);
 
-        $totalHsk = Student::where('status', 'Active')
-            ->whereHas('enrollments', function ($q) {
-                $q->whereIn('status', ['Active', 'Waiting Class'])
-                  ->where(function ($q2) {
-                      $q2->whereHas('programPackage.program', fn ($p) => $p->where('program_name', 'HSK'))
-                         ->orWhereHas('class.programPackage.program', fn ($p) => $p->where('program_name', 'HSK'));
-                  });
-            })->count();
+        $hasRange = $request->filled('dari') || $request->filled('sampai');
 
-        $totalDailyActivity = Student::where('status', 'Active')
-            ->whereHas('enrollments', function ($q) {
-                $q->whereIn('status', ['Active', 'Waiting Class'])
-                  ->where(function ($q2) {
-                      $q2->whereHas('programPackage.program', fn ($p) => $p->where('program_name', 'Daily Activity'))
-                         ->orWhereHas('class.programPackage.program', fn ($p) => $p->where('program_name', 'Daily Activity'));
-                  });
-            })->count();
+        $start = $request->filled('dari')
+            ? Carbon::createFromFormat('Y-m-d', $request->dari)->startOfDay()
+            : ($request->filled('sampai')
+                ? Carbon::createFromFormat('Y-m-d', $request->sampai)->startOfMonth()
+                : now()->startOfMonth());
 
-        $totalPrivate = Student::where('status', 'Active')
-            ->whereHas('enrollments', function ($q) {
-                $q->where('status', 'Active')
-                  ->whereNotNull('private_package_id');
-            })->count();
+        $end = $request->filled('sampai')
+            ? Carbon::createFromFormat('Y-m-d', $request->sampai)->endOfDay()
+            : ($request->filled('dari') ? $start->copy()->endOfMonth() : now()->endOfMonth());
+
+        return [$start, $end, $hasRange];
+    }
+
+    /** Catat follow up lanjut program untuk enrollment terakhir siswa. */
+    public function storeFollowUp(Request $request, Student $siswa)
+    {
+        $data = $request->validate([
+            'status'         => ['required', Rule::in(FollowUpStatus::names('siswa'))],
+            'followed_up_at' => ['nullable', 'date', 'before_or_equal:today'],
+            'note'           => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $enrollment = $siswa->enrollments()->latest('id')->first();
+
+        if (! $enrollment) {
+            return back()->with('error', 'Siswa belum punya program untuk di-follow up.');
+        }
+
+        EnrollmentFollowUp::create([
+            'enrollment_id'  => $enrollment->id,
+            'status'         => $data['status'],
+            'note'           => $data['note'] ?? null,
+            'followed_up_at' => $data['followed_up_at'] ?? today()->toDateString(),
+            'created_by'     => auth()->id(),
+        ]);
+
+        return back()->with('success', "Follow up {$siswa->name} berhasil dicatat.");
+    }
+
+    private function getStats(Carbon $start, Carbon $end): array
+    {
+        $byStatus = Student::selectRaw('status, COUNT(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
 
         return [
-            'total_active' => $totalActive,
-            'total_hsk' => $totalHsk,
-            'total_daily_activity' => $totalDailyActivity,
-            'total_private' => $totalPrivate,
+            'aktif' => (int) ($byStatus['Active'] ?? 0),
+            'cuti'  => (int) ($byStatus['Inactive'] ?? 0),
+            'lulus' => (int) ($byStatus['Graduated'] ?? 0),
+            'baru'  => Student::whereDate('join_date', '>=', $start->toDateString())
+                ->whereDate('join_date', '<=', $end->toDateString())
+                ->count(),
         ];
     }
 
@@ -268,16 +363,16 @@ class SiswaController extends Controller
     /** Simpan catatan admin (kendala siswa). Dikosongkan = catatan dihapus. */
     public function updateNote(Request $request, Student $siswa)
     {
-    $data = $request->validate([
-        'admin_note' => ['nullable', 'string', 'max:1000'],
-    ]);
+        $data = $request->validate([
+            'admin_note' => ['nullable', 'string', 'max:1000'],
+        ]);
 
-    $note = trim($data['admin_note'] ?? '');
+        $note = trim($data['admin_note'] ?? '');
 
-    $siswa->update(['admin_note' => $note !== '' ? $note : null]);
+        $siswa->update(['admin_note' => $note !== '' ? $note : null]);
 
-    return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
-}
+        return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
+    }
 
     /**
      * Admin memberi poin pada tanggal tertentu.
@@ -357,6 +452,7 @@ class SiswaController extends Controller
             'enrollments.programPackage.program',
             'enrollments.privatePackage',
             'activeEnrollment.class.schedules',
+            'activeEnrollments.class.schedules',
             'progressReports',
             'payments.session',
             'payments.enrollment.class.programPackage.program',
@@ -370,7 +466,9 @@ class SiswaController extends Controller
         // Kelas pengganti dikelompokkan per pendaftaran (enrollment)
         $replacementsByEnrollment = $this->replacementHistory($siswa)->groupBy('enrollment_id');
 
-        $programs = $siswa->enrollments->map(function ($e) use ($attendedByClass, $absentByClass, $replacementsByEnrollment) {
+        $expirySvc = app(EnrollmentExpiryService::class);
+
+        $programs = $siswa->enrollments->map(function ($e) use ($siswa, $expirySvc, $attendedByClass, $absentByClass, $replacementsByEnrollment) {
             $isPrivate = (bool) $e->private_package_id;
             $package = $isPrivate
                 ? $e->privatePackage
@@ -380,7 +478,45 @@ class SiswaController extends Controller
             $lastClassDate = $e->class?->end_date ?? $e->last_class_date;
             $lastClassDate = $lastClassDate ? Carbon::parse($lastClassDate) : null;
 
+            // Masa cuti dan expired per program (aturan private/reguler ada di EnrollmentExpiryService)
+            $phase = null;
+            $w     = null;
+
+            if ($e->status !== 'Cancelled') {
+                $w = $expirySvc->windows($e);
+
+                $continued = $siswa->enrollments
+                    ->where('id', '>', $e->id)
+                    ->where('status', '!=', 'Cancelled')
+                    ->reject(fn ($n) => $n->is_additional_program)
+                    ->isNotEmpty();
+
+                $classEnd = $e->class?->end_date ? Carbon::parse($e->class->end_date) : null;
+                $ongoing  = $e->status === 'Active'
+                    && $e->class
+                    && in_array($e->class->status, ['Open', 'Running'], true)
+                    && (! $classEnd || $classEnd->gte(today()));
+
+                if ($e->status === 'Waiting Class') {
+                    $phase = 'Menunggu kelas';
+                } elseif ($ongoing) {
+                    $phase = 'Berjalan';
+                } elseif ($continued && $e->status === 'Completed') {
+                    $phase = 'Dilanjutkan';
+                } elseif ($w) {
+                    $phase = today()->gte($w['expired_start'])
+                        ? 'Expired'
+                        : (today()->gte($w['leave_start']) ? 'Cuti' : 'Berjalan');
+                }
+            }
+
             return [
+                'phase'           => $phase,
+                'expiry_basis'    => $w['basis'] ?? null,
+                'leave_start'     => $w ? $w['leave_start']->format('d M Y') : null,
+                'leave_end'       => $w ? $w['expired_start']->copy()->subDay()->format('d M Y') : null,
+                'expired_start'   => $w ? $w['expired_start']->format('d M Y') : null,
+                'expired_raw'     => $w ? $w['expired_start']->toDateString() : null,
                 'enrollment_id'   => $e->id,
                 'class_name'      => $e->class->class_name ?? '-',
                 'program_name'    => $isPrivate
@@ -400,8 +536,8 @@ class SiswaController extends Controller
             ];
         })->values();
 
-        // Ringkasan: program terakhir, pertemuan terakhir, dan batas H+30 biaya pendaftaran
-        [$registrationFeeApplies, $lastClassEnd] = $this->registrationFeeInfo($siswa);
+        // Ringkasan: program terakhir, pertemuan terakhir, dan batas biaya pendaftaran (sampai expired mulai)
+        [$registrationFeeApplies, $lastClassEnd, $expiredStart] = $this->registrationFeeInfo($siswa);
 
         $lastProgram = $programs
             ->filter(fn ($p) => $p['last_class_raw'])
@@ -414,9 +550,10 @@ class SiswaController extends Controller
             'programs'     => $programs,
             'lastProgram'            => $lastProgram,
             'lastClassEnd'           => $lastClassEnd,
-            'graceUntil'             => $lastClassEnd?->copy()->addDays(30),
+            // Hari terakhir sebelum biaya pendaftaran dikenakan lagi (sehari sebelum expired mulai)
+            'graceUntil'             => $expiredStart?->copy()->subDay(),
             'registrationFeeApplies' => $registrationFeeApplies,
-            'schedules'    => $siswa->activeEnrollment?->class?->schedules ?? collect(),
+            'schedules'    => $this->activeSchedules($siswa),
             'payments'     => $this->paymentRows($siswa),
             // Riwayat poin (siapa yang input, kapan, sebelum -> sesudah)
             'pointLogs'    => $siswa->pointLogs()
@@ -665,9 +802,43 @@ class SiswaController extends Controller
                 ->with('error', "{$siswa->name} tidak sedang mengikuti kelas yang berlangsung, jadi belum bisa menambah kelas pengganti.");
         }
 
+        // Tagihan yang sudah terbit tapi belum dibayar. ?bill=ID membuka salah satunya untuk dibayar:
+        // isian jadwal dan guru diambil dari tagihan lewat old(), kecuali ada isian lama dari validasi gagal.
+        $pendingBills = ReplacementBill::unpaid()
+            ->whereIn('class_enrollment_id', $enrollments->pluck('id'))
+            ->orderByDesc('id')
+            ->get();
+
+        $activeBill = request()->filled('bill')
+            ? $pendingBills->firstWhere('id', (int) request('bill'))
+            : null;
+
+        if ($activeBill && ! request()->session()->hasOldInput()) {
+            request()->session()->now('_old_input', array_merge(
+                $activeBill->session ?? [],
+                ['due_date' => $activeBill->due_date?->toDateString()]
+            ));
+        }
+
+        $classNames = $enrollments->pluck('class_name', 'id');
+
+        $pendingBills = $pendingBills->map(fn (ReplacementBill $b) => [
+            'id'             => $b->id,
+            'class_name'     => $classNames[$b->class_enrollment_id] ?? '-',
+            'date'           => Carbon::parse($b->session['session_date'] ?? today())->format('d M Y'),
+            'location'       => $b->session['location_type'] ?? '-',
+            'total'          => (float) $b->replacement_amount + (float) ($b->home_visit_amount ?? 0),
+            'due'            => $b->due_date?->format('d M Y'),
+            'invoice_number' => $b->invoice_number,
+            'invoice_url'    => route('admin.siswa.replacement.bill.invoice', [$siswa->id, $b->id]),
+            'pay_url'        => route('admin.siswa.replacement', [$siswa->id, 'bill' => $b->id]),
+        ])->values();
+
         return view('admin.siswa.kelaspengganti', [
             'siswa'          => $siswa,
             'enrollments'    => $enrollments,
+            'pendingBills'   => $pendingBills,
+            'activeBill'     => $activeBill,
             'history'        => $this->replacementHistory($siswa),
             'fees'           => [
                 'replacement' => ExtraFeeService::FEE_REPLACEMENT,
@@ -715,6 +886,7 @@ class SiswaController extends Controller
             'end_time'            => ['required', 'date_format:H:i', 'after:start_time'],
             'location_type'       => ['required', Rule::in(['Studio', 'Online', 'Home Visit'])],
             'room'                => ['nullable', 'string', 'max:255'],
+            'meeting_link'        => ['nullable', 'url', 'max:500'], // link kelas online
 
             'offer_mode'          => ['required', Rule::in(['selected', 'matching', 'all'])],
             'offer_teacher_ids'   => ['required_if:offer_mode,selected', 'nullable', 'array'],
@@ -725,17 +897,26 @@ class SiswaController extends Controller
             'amount'              => ['nullable', 'numeric', 'min:1'],
             'home_visit_amount'   => ['nullable', 'numeric', 'min:1'],
             'proof'               => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
+            'bill_id'             => ['nullable', 'integer'],
         ], [
             'class_enrollment_id.exists'     => 'Pendaftaran tidak ditemukan atau tidak aktif.',
             'end_time.after'                 => 'Jam selesai harus setelah jam mulai.',
             'offer_teacher_ids.required_if'  => 'Pilih minimal satu guru untuk diajukan.',
         ]);
 
+        // Tagihan yang dibayar: nomor invoice-nya dipakai ulang oleh pembayaran (kelas pengganti + Home Visit satu nomor)
+        $bill = ! empty($data['bill_id'])
+            ? ReplacementBill::unpaid()
+                ->whereKey($data['bill_id'])
+                ->whereIn('class_enrollment_id', ClassEnrollment::withTrashed()->where('student_id', $siswa->id)->pluck('id'))
+                ->first()
+            : null;
+
         $proofPath = $request->file('proof')->store('payment-proofs', 'public');
         $names     = collect();
 
         try {
-            $session = DB::transaction(function () use ($data, $service, $offers, $proofPath, &$names) {
+            $session = DB::transaction(function () use ($data, $service, $offers, $proofPath, $bill, &$names) {
                 $session = $service->createReplacement([
                     'class_enrollment_id' => $data['class_enrollment_id'],
                     // teacher_id sengaja tidak dikirim: guru terisi setelah ada yang menerima
@@ -744,13 +925,18 @@ class SiswaController extends Controller
                     'end_time'            => $data['end_time'],
                     'location_type'       => $data['location_type'],
                     'room'                => $data['room'] ?? null,
+                    'meeting_link'        => $data['meeting_link'] ?? null,
 
                     'payment_date'        => $data['payment_date'],
                     'payment_method'      => $data['payment_method'],
                     'payment_proof_path'  => $proofPath,
                     'amount'              => $data['amount'] ?? null,
                     'home_visit_amount'   => $data['home_visit_amount'] ?? null,
+                    'invoice_number'      => $bill?->invoice_number,
                 ]);
+
+                // Tagihan lunas: tandai supaya tidak muncul lagi di daftar tagihan
+                $bill?->update(['class_session_id' => $session->id]);
 
                 $names = $offers->offer($session, $data['offer_mode'], $data['offer_teacher_ids'] ?? []);
 
@@ -762,12 +948,119 @@ class SiswaController extends Controller
         }
 
         $total = (float) $session->payments->sum('amount_paid');
-        $count = $session->payments->count();
+        $count = $session->payments->pluck('invoice_number')->unique()->count();
         $list  = $names->take(5)->implode(', ') . ($names->count() > 5 ? ', ...' : '');
 
         return redirect()->route('admin.siswa.replacement', $siswa)
             ->with('success', "Kelas pengganti telah diajukan, guru akan terisi setelah ada yang menerima. "
                 . 'Pembayaran Rp' . number_format($total, 0, ',', '.') . ' tercatat lunas (' . $count . ' invoice).');
+    }
+
+    /**
+     * Terbitkan invoice tagihan kelas pengganti SEBELUM dibayar. Sesi pengganti dan pembayarannya belum dibuat
+     * (aturan "bayar dulu baru dijadwalkan"), jadi jadwal, guru yang diajukan, dan jatuh tempo disimpan sebagai
+     * tagihan (tabel replacement_bills). Pembayaran lewat storeReplacement dengan bill_id memakai nomor invoice yang sama.
+     */
+    public function storeReplacementBill(Request $request, Student $siswa, InvoiceNumberService $numbers)
+    {
+        $ownedIds = ClassEnrollment::withTrashed()->where('student_id', $siswa->id)->pluck('id');
+
+        $data = $request->validate([
+            'class_enrollment_id' => ['required', 'integer', Rule::exists('class_enrollments', 'id')->where(
+                fn ($q) => $q->where('student_id', $siswa->id)->where('status', 'Active')->whereNull('deleted_at')
+            )],
+            'session_date'        => ['required', 'date', 'after_or_equal:today'],
+            'start_time'          => ['required', 'date_format:H:i'],
+            'end_time'            => ['required', 'date_format:H:i', 'after:start_time'],
+            'location_type'       => ['required', Rule::in(['Studio', 'Online', 'Home Visit'])],
+            'room'                => ['nullable', 'string', 'max:255'], // ruangan tidak wajib
+            'meeting_link'        => ['nullable', 'url', 'max:500'],    // link kelas online
+
+            'offer_mode'          => ['required', Rule::in(['selected', 'matching', 'all'])],
+            'offer_teacher_ids'   => ['required_if:offer_mode,selected', 'nullable', 'array'],
+            'offer_teacher_ids.*' => ['integer', 'exists:teachers,id'],
+
+            'due_date'            => ['required', 'date', 'after_or_equal:today'],
+            'amount'              => ['nullable', 'numeric', 'min:1'],
+            'bill_id'             => ['nullable', 'integer'],
+        ], [
+            'class_enrollment_id.exists'    => 'Pendaftaran tidak ditemukan atau tidak aktif.',
+            'end_time.after'                => 'Jam selesai harus setelah jam mulai.',
+            'offer_teacher_ids.required_if' => 'Pilih minimal satu guru untuk diajukan.',
+            'due_date.required'             => 'Jatuh tempo wajib diisi untuk menerbitkan invoice.',
+        ]);
+
+        $bill = ! empty($data['bill_id'])
+            ? ReplacementBill::unpaid()->whereKey($data['bill_id'])->whereIn('class_enrollment_id', $ownedIds)->first()
+            : null;
+
+        $bill ??= new ReplacementBill();
+
+        $isHome = $data['location_type'] === 'Home Visit';
+
+        $bill->fill([
+            'class_enrollment_id' => $data['class_enrollment_id'],
+            'session'             => [
+                'class_enrollment_id' => (int) $data['class_enrollment_id'],
+                'session_date'        => $data['session_date'],
+                'start_time'          => $data['start_time'],
+                'end_time'            => $data['end_time'],
+                'location_type'       => $data['location_type'],
+                'room'                => $data['room'] ?? null,
+                'meeting_link'        => $data['location_type'] === 'Online' ? ($data['meeting_link'] ?? null) : null,
+                'offer_mode'          => $data['offer_mode'],
+                'offer_teacher_ids'   => array_map('intval', $data['offer_teacher_ids'] ?? []),
+            ],
+            'replacement_amount'  => (float) ($data['amount'] ?? ExtraFeeService::FEE_REPLACEMENT),
+            'home_visit_amount'   => $isHome ? (float) ExtraFeeService::FEE_HOME_VISIT : null,
+            'due_date'            => $data['due_date'],
+        ]);
+
+        // Nomor dibuat sekali (PP atau PHV); nomor tetap sama kalau tagihan diperbarui. Cek bentrok juga ke tagihan lain.
+        if (! $bill->invoice_number) {
+            $enrollment = ClassEnrollment::with('student.currentLevel.category')->find($data['class_enrollment_id']);
+
+            $base = $numbers->forExtra(
+                $enrollment,
+                $isHome ? [\App\Models\Payment::TYPE_REPLACEMENT, \App\Models\Payment::TYPE_HOME_VISIT] : [\App\Models\Payment::TYPE_REPLACEMENT],
+                today()
+            );
+
+            $number = $base;
+            $i      = 2;
+
+            while (ReplacementBill::where('invoice_number', $number)->exists()) {
+                $number = $base . '-' . $i++;
+            }
+
+            $bill->invoice_number = $number;
+            $bill->issued_at      = now();
+        }
+
+        $bill->save();
+
+        return redirect()->route('admin.siswa.replacement', [$siswa, 'bill' => $bill->id])
+            ->with('success', 'Invoice tagihan ' . $bill->invoice_number . ' sudah diterbitkan. Klik "Lihat Invoice" untuk membukanya, '
+                . 'isi pembayaran setelah siswa membayar.');
+    }
+
+    /** PDF invoice tagihan kelas pengganti sebelum dibayar. */
+    public function replacementBillInvoice(Student $siswa, ReplacementBill $bill, InvoiceService $invoices)
+    {
+        abort_unless(
+            ClassEnrollment::withTrashed()
+                ->where('student_id', $siswa->id)
+                ->whereKey($bill->class_enrollment_id)
+                ->exists(),
+            404
+        );
+
+        abort_if($bill->isPaid(), 404, 'Tagihan ini sudah dibayar, gunakan invoice dari riwayat pembayaran.');
+
+        return response($invoices->generateForReplacementBill($bill), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $bill->invoice_number . '.pdf"',
+        ]);
     }
 
     /** Ajukan ulang kelas pengganti yang masih menunggu guru (mis. guru sebelumnya menolak). */
@@ -1070,41 +1363,159 @@ class SiswaController extends Controller
         $class->update(['status' => 'Completed']);
     }
 
-    // Biaya tambahan untuk siswa lama yang lanjut program: [biaya pendaftaran, biaya aktivitas, info]
-    private function continueFees(Student $siswa): array
+    /**
+     * Jadwal mingguan dari SEMUA program yang sedang diikuti (siswa bisa mengikuti lebih dari satu kelas),
+     * diurutkan per hari dan jam. Tiap jadwal membawa atribut class_name untuk membedakan kelasnya.
+     */
+    private function activeSchedules(Student $siswa): \Illuminate\Support\Collection
     {
-        [$applies, $lastEnd] = $this->registrationFeeInfo($siswa);
+        return $siswa->activeEnrollments
+            ->filter(fn ($e) => $e->class)
+            ->flatMap(fn ($e) => $e->class->schedules->map(function ($s) use ($e) {
+                $s->setAttribute('class_name', $e->class->class_name);
 
-        $registrationFee = $applies ? (float) Setting::get('registration_fee', 0) : 0.0;
-        $activityFee     = (float) Setting::get('activity_fee', 0);
-
-        $note = ($applies && $lastEnd)
-            ? 'Biaya pendaftaran dikenakan lagi karena lebih dari 30 hari sejak kelas terakhir berakhir (' . $lastEnd->translatedFormat('d M Y') . ').'
-            : null;
-
-        return [$registrationFee, $activityFee, $note];
+                return $s;
+            }))
+            ->sortBy(fn ($s) => [array_search($s->day, ClassScheduleService::DAYS), $s->start_time])
+            ->values();
     }
 
-    // Biaya pendaftaran dikenakan lagi kalau sudah lewat 30 hari sejak kelas terakhir berakhir.
-    // Tanggal akhir diambil dari kelas (classes.end_date) atau, untuk data historis tanpa kelas,
-    // dari class_enrollments.last_class_date. Kalau keduanya kosong, dianggap tidak dikenakan.
+    /** Alur lanjut program sedang dipakai untuk menambah program kedua (program lama tetap berjalan). */
+    private function isAdditional(Student $siswa): bool
+    {
+        return (bool) session(self::ADDITIONAL_FLAG . $siswa->id);
+    }
+
+    /**
+     * Biaya untuk siswa lama (Lanjut Program DAN Tambah Program memakai aturan yang sama):
+     *   - Biaya pendaftaran: hanya dikenakan lagi kalau SEMUA program sebelumnya sudah berstatus Lulus
+     *     (lihat registrationFeeInfo). Selama masih ada program yang belum Lulus: Rp0.
+     *   - Biaya aktivitas: selalu Rp0, karena pengguna ini sudah berstatus siswa.
+     * Return: [biaya pendaftaran, biaya aktivitas, catatan untuk ringkasan tagihan]
+     */
+    private function continueFees(Student $siswa): array
+    {
+        [$applies, , $expiredStart] = $this->registrationFeeInfo($siswa);
+
+        $registrationFee = $applies ? (float) Setting::get('registration_fee', 0) : 0.0;
+        $activityFee     = 0.0; // jangan ditagih lagi, berapa pun isi Setting activity_fee / activity_fee_paid_at
+
+        $note = $applies
+            ? 'Biaya pendaftaran dikenakan kembali karena program sebelumnya sudah berstatus Lulus'
+                . ($expiredStart ? ' (sejak ' . $expiredStart->translatedFormat('d M Y') . ')' : '') . '.'
+            : 'Biaya pendaftaran tidak dikenakan karena siswa masih mengikuti program yang belum Lulus.';
+
+        return [$registrationFee, $activityFee, $note . ' Biaya aktivitas tidak dikenakan untuk siswa.'];
+    }
+
+    /**
+     * Status Lulus dihitung PER PROGRAM (pendaftaran), bukan dari students.status:
+     * sebuah program Lulus kalau tanggal expired-nya sudah lewat (aturan di EnrollmentExpiryService:
+     * Reguler = 1 bulan kalender + 1 hari setelah kelas berakhir, Private = 2 bulan kalender setelah pertemuan pertama).
+     * Program Menunggu Kelas atau yang belum expired dianggap masih diikuti.
+     *
+     * Biaya pendaftaran dikenakan lagi hanya kalau ada minimal satu program Lulus DAN tidak ada program yang masih diikuti.
+     * Return: [dikenakan?, tanggal kelas terakhir, tanggal expired terjauh (dipakai juga oleh halaman detail)]
+     */
     private function registrationFeeInfo(Student $siswa): array
     {
-        $lastEnd = $siswa->enrollments()
-            ->with('class:id,end_date')
-            ->get()
-            ->map(fn ($e) => $e->class?->end_date ?? $e->last_class_date)
+        $expiry      = app(EnrollmentExpiryService::class);
+        $enrollments = $siswa->enrollments()->with('class:id,end_date')->get()
+            ->reject(fn ($e) => $e->status === 'Cancelled');
+
+        $lastEnd = $enrollments
+            ->map(fn ($e) => $expiry->lastClassDate($e))
             ->filter()
-            ->map(fn ($d) => Carbon::parse($d))
             ->max();
 
-        if (! $lastEnd) {
-            return [false, null];
+        $hasGraduated = false;
+        $stillOngoing = false;
+        $expiredDates = collect();
+
+        foreach ($enrollments as $e) {
+            if ($e->status === 'Waiting Class') {
+                $stillOngoing = true;
+
+                continue;
+            }
+
+            $expiredStart = $expiry->windows($e)['expired_start'] ?? null;
+
+            if (! $expiredStart) {
+                continue; // data historis tanpa tanggal: tidak menentukan apa pun
+            }
+
+            $expiredDates->push($expiredStart);
+
+            if (today()->gte($expiredStart)) {
+                $hasGraduated = true;
+            } else {
+                $stillOngoing = true;
+            }
         }
 
-        $lastEnd = Carbon::parse($lastEnd);
+        $expiredMax = $expiredDates->max();
 
-        return [$lastEnd->copy()->addDays(30)->lt(today()), $lastEnd];
+        return [
+            $hasGraduated && ! $stillOngoing,
+            $lastEnd ? Carbon::parse($lastEnd) : null,
+            $expiredMax ? Carbon::parse($expiredMax) : null,
+        ];
+    }
+
+    /**
+     * Skema, diskon, total tagihan, jumlah termin, dan tanggal jatuh tempo untuk Lanjut/Tambah Program.
+     * Dipakai simpan tagihan dan submit DP supaya hitungannya selalu sama (setara ConvertController::resolvePlan,
+     * tetapi biaya pendaftaran/aktivitas mengikuti aturan siswa lama).
+     */
+    private function continuePlan(Student $siswa, array $input, bool $isPrivate, $package, PaymentInstallmentService $payments): array
+    {
+        $canInstallment = $this->continueAllowsInstallment($payments, $isPrivate, $package);
+
+        // Termin hanya berlaku kalau paket boleh dicicil DAN punya jumlah termin; selain itu otomatis Lunas
+        $scheme = ($canInstallment
+            && ! $isPrivate
+            && $package->supportsInstallment()
+            && ($input['payment_scheme'] ?? 'Lunas') === 'Termin')
+            ? 'Termin'
+            : 'Lunas';
+
+        [$registrationFee, $activityFee] = $this->continueFees($siswa);
+
+        $lesTotal  = $scheme === 'Termin'
+            ? $package->totalFor('Termin')
+            : (float) $payments->packageTotalFor($package, $isPrivate);
+        $baseTotal = $lesTotal + $registrationFee + $activityFee;
+        $discount  = round((float) ($input['discount'] ?? 0), 2);
+
+        if ($discount >= $baseTotal) {
+            throw ValidationException::withMessages([
+                'discount' => 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
+            ]);
+        }
+
+        $terminCount = $scheme === 'Termin'
+            ? min(
+                max((int) ($package->installmentTermCount() ?? 3), PaymentInstallmentService::TERMIN_MIN),
+                PaymentInstallmentService::TERMIN_MAX
+            )
+            : 3;
+
+        $formManual = RegistrationFormService::cleanManual(
+            $input['form_manual'] ?? [],
+            $scheme === 'Termin' ? $terminCount : 1,
+        );
+
+        return [
+            'scheme'          => $scheme,
+            'registrationFee' => $registrationFee,
+            'activityFee'     => $activityFee,
+            'discount'        => $discount,
+            'totalBill'       => round($baseTotal - $discount, 2),
+            'terminCount'     => $terminCount,
+            'formManual'      => $formManual,
+            'notes'           => filled($input['notes'] ?? null) ? trim($input['notes']) : null,
+        ];
     }
 
     private function resolveContinuePackage(array $draft): array
@@ -1230,8 +1641,12 @@ class SiswaController extends Controller
      * ===================================================================== */
 
     // STEP 1 (tampilan)
-    public function continueProgramPage(Student $siswa)
+    public function continueProgramPage(Request $request, Student $siswa)
     {
+        // ?tambah=1 -> Tambah Program (program kedua bersamaan). Tanpa itu -> Lanjut Program biasa.
+        $additional = $request->boolean('tambah');
+        session([self::ADDITIONAL_FLAG . $siswa->id => $additional]);
+
         $siswa->load(
             'candidateStudent',
             'activeEnrollment.class.programPackage.program',
@@ -1241,8 +1656,13 @@ class SiswaController extends Controller
 
         $enrollment = $siswa->activeEnrollment;
 
-        // Belum lunas → kondisi 1 (pelunasan)
-        if ($this->hasOutstandingBalance($enrollment)) {
+        if ($additional && ! $enrollment) {
+            return redirect()->route('admin.siswa')
+                ->with('error', 'Siswa belum punya program aktif. Gunakan Lanjut Program.');
+        }
+
+        // Belum lunas → kondisi 1 (pelunasan). Tambah Program tidak menunggu pelunasan program pertama.
+        if (! $additional && $this->hasOutstandingBalance($enrollment)) {
             return redirect()->route('admin.siswa.settle', $siswa);
         }
 
@@ -1313,7 +1733,7 @@ class SiswaController extends Controller
         // Jadwal tersedia & jam terpakai tiap guru (untuk label "cocok" / "di luar jadwal").
         // Kelas private lama siswa ini diabaikan (akan ditutup saat lanjut program).
         $teacherSlots = app(ClassScheduleService::class)
-            ->teacherSlotsMap($this->closableClass($enrollment)?->id);
+            ->teacherSlotsMap($additional ? null : $this->closableClass($enrollment)?->id);
 
         $roomSuggestions = ClassSchedule::whereNotNull('room')
             ->where('room', '!=', '')
@@ -1348,8 +1768,11 @@ class SiswaController extends Controller
             'stepDisplay'         => 1,
             'candidateStudent'    => $candidateStudent,
             'personName'          => $siswa->name,
-            'eyebrow'             => 'Lanjut Program:',
-            'subtitle'            => 'Pilih program berikutnya untuk siswa ini, lalu lanjut ke pembayaran.',
+            'additional'          => $additional,
+            'eyebrow'             => $additional ? 'Tambah Program:' : 'Lanjut Program:',
+            'subtitle'            => $additional
+                ? 'Pilih program tambahan yang diikuti bersamaan dengan program yang sedang berjalan, lalu lanjut ke pembayaran.'
+                : 'Pilih program berikutnya untuk siswa ini, lalu lanjut ke pembayaran.',
             'step1Action'         => route('admin.siswa.continue', $siswa),
             'backUrl'             => route('admin.siswa'),
             'cancelUrl'           => route('admin.siswa'),
@@ -1372,8 +1795,9 @@ class SiswaController extends Controller
     public function continueProgram(Request $request, Student $siswa)
     {
         $currentEnrollment = $siswa->activeEnrollment;
+        $additional        = $this->isAdditional($siswa);
 
-        if ($this->hasOutstandingBalance($currentEnrollment)) {
+        if (! $additional && $this->hasOutstandingBalance($currentEnrollment)) {
             return redirect()->route('admin.siswa.settle', $siswa);
         }
 
@@ -1437,9 +1861,12 @@ class SiswaController extends Controller
             // Bentrok jadwal/ruangan dicek saat kelas dibuat (step 2), setelah kelas lama siswa ditutup.
             $classes = app(ClassScheduleService::class);
 
+            // Argumen ketiga true: ruangan tidak wajib untuk kelas private (sama dengan ConvertController),
+            // bisa diisi nanti lewat Ubah Jadwal.
             $validated['schedules'] = $classes->normalizeSchedules(
                 $validated['schedules'],
-                $validated['delivery_mode']
+                $validated['delivery_mode'],
+                true
             );
 
             if (empty($validated['end_date'])) {
@@ -1481,10 +1908,13 @@ class SiswaController extends Controller
         return redirect()->route('admin.siswa.continue.payment', $siswa);
     }
 
-    // STEP 2 (tampilan)
+    // STEP 2 (tampilan): satu halaman untuk Lanjut Program dan Tambah Program
+    //   1. Skema Pembayaran, 2. Jatuh Tempo (Edit Formulir Pendaftaran), 3. Pembayaran DP
     public function continuePayment(Student $siswa, PaymentInstallmentService $payments)
     {
-        if ($this->hasOutstandingBalance($siswa->activeEnrollment)) {
+        $additional = $this->isAdditional($siswa);
+
+        if (! $additional && $this->hasOutstandingBalance($siswa->activeEnrollment)) {
             return redirect()->route('admin.siswa.settle', $siswa);
         }
 
@@ -1504,24 +1934,49 @@ class SiswaController extends Controller
         $lesTotal       = (float) $payments->packageTotalFor($package, $isPrivate);
         $totalBill      = $lesTotal + $registrationFee + $activityFee;
 
-        // Harga termin (installment_price x lama paket). null = paket ini tidak punya harga termin khusus
-        $lesTotalTermin = (! $isPrivate && $package->installment_price)
+        // Harga termin (installment_price x jumlah termin); null = paket ini tidak bisa termin
+        $lesTotalTermin = (! $isPrivate && $package->supportsInstallment())
             ? $package->totalFor('Termin')
             : null;
         $totalBillTermin = $lesTotalTermin !== null
             ? $lesTotalTermin + $registrationFee + $activityFee
             : null;
 
+        // Kelas yang dipilih di step 1: tampilkan progres kalau kelas sudah berjalan (sama dengan alur calon siswa)
+        $chosenClassId  = $draft['join_class_id'] ?? $draft['class_id'] ?? null;
+        $chosenClass    = $chosenClassId ? ClassModel::find($chosenClassId) : null;
+        $chosenProgress = $chosenClass ? ($this->meetingProgressMap([$chosenClass])[$chosenClass->id] ?? null) : null;
+
+        // Rencana tagihan yang sudah disimpan admin (skema, diskon, catatan, jatuh tempo)
+        $saved = session(self::CONTINUE_PLAN . $siswa->id) ?: [];
+
+        $draftPlan = (object) [
+            'payment_scheme'    => $saved['payment_scheme'] ?? 'Lunas',
+            'discount'          => $saved['discount'] ?? 0,
+            'notes'             => $saved['notes'] ?? null,
+            'form_manual'       => $saved['form_manual'] ?? [],
+            'invoice_issued_at' => ! empty($saved['invoice_issued_at']) ? Carbon::parse($saved['invoice_issued_at']) : null,
+            'invoice_number'    => $saved['invoice_number'] ?? null,
+        ];
+
         return view('admin.calon-siswa.convert', [
             'step'             => 2,
             'stepDisplay'      => 2,
+            'invoiceFlow'      => true,          // layout 3 bagian yang sama dengan alur calon siswa
+            'hideZeroFees'     => true,          // biaya Rp0 tidak ditampilkan di bagian Jatuh Tempo
+            'additional'       => $additional,
             'personName'       => $siswa->name,
             'personLabel'      => 'Siswa',
-            'eyebrow'          => 'Lanjut Program:',
-            'subtitle'         => 'Catat pembayaran untuk program baru dan upload bukti pembayaran.',
+            'eyebrow'          => $additional ? 'Tambah Program:' : 'Lanjut Program:',
+            'subtitle'         => $additional
+                ? 'Atur skema pembayaran, jatuh tempo, dan catat DP untuk program tambahan.'
+                : 'Atur skema pembayaran, jatuh tempo, dan catat DP untuk program berikutnya.',
             'formAction'       => route('admin.siswa.continue.store', $siswa),
+            'planUrl'          => route('admin.siswa.continue.plan', $siswa),
+            'invoiceUrl'       => route('admin.siswa.continue.invoice', $siswa),
             'backUrl'          => route('admin.siswa.continue.program', $siswa),
             'cancelUrl'        => route('admin.siswa'),
+            'submitLabel'      => $additional ? 'Simpan & Tambah Program' : 'Simpan & Lanjut Program',
             'package'          => $package,
             'isPrivate'        => $isPrivate,
             'canInstallment'   => $canInstallment,
@@ -1533,6 +1988,122 @@ class SiswaController extends Controller
             'lesTotalTermin'   => $lesTotalTermin,
             'totalBill'        => $totalBill,
             'totalBillTermin'  => $totalBillTermin,
+            'draftPlan'        => $draftPlan,
+            'midClassNote'     => $this->midClassNote($chosenClass, $chosenProgress),
+            'chosenClass'      => $chosenClass,
+            'chosenProgress'   => $chosenProgress,
+        ]);
+    }
+
+    // STEP 2 (simpan tagihan / terbitkan invoice): skema, diskon, catatan, jatuh tempo, dan nomor invoice
+    // disimpan di session (tanpa tabel baru). Aturannya sama dengan ConvertController::savePlan.
+    public function continuePlanStore(Request $request, Student $siswa, PaymentInstallmentService $payments)
+    {
+        $draft = session(self::CONTINUE_DRAFT . $siswa->id);
+
+        if (! $draft) {
+            return redirect()->route('admin.siswa')->with('error', 'Sesi habis, pilih program lagi.');
+        }
+
+        $validated = $request->validate([
+            'payment_scheme' => ['nullable', 'in:Lunas,Termin'],
+            'discount'       => ['nullable', 'numeric', 'min:0'],
+            'notes'          => ['nullable', 'string', 'max:1000'],
+        ] + RegistrationFormService::manualRules('form_manual'));
+
+        [$isPrivate, $package] = $this->resolveContinuePackage($draft);
+
+        $plan  = $this->continuePlan($siswa, $validated, $isPrivate, $package, $payments);
+        $issue = $request->boolean('issue');
+
+        // Invoice tagihan wajib punya jatuh tempo di setiap baris yang ditagihkan
+        if ($issue) {
+            $required = [];
+
+            if ($plan['registrationFee'] > 0) {
+                $required[] = 'dp_pendaftaran_tanggal';
+            }
+
+            if ($plan['activityFee'] > 0) {
+                $required[] = 'dp_aktivitas_tanggal';
+            }
+
+            $required[] = 'termin1_lunas_tanggal';
+
+            if ($plan['scheme'] === 'Termin') {
+                for ($n = 2; $n <= $plan['terminCount']; $n++) {
+                    $required[] = "termin{$n}_tanggal";
+                }
+            }
+
+            $missing = array_filter($required, fn ($key) => empty($plan['formManual'][$key]));
+
+            if ($missing !== []) {
+                throw ValidationException::withMessages([
+                    'form_manual' => 'Isi semua tanggal jatuh tempo dulu sebelum menerbitkan invoice.',
+                ]);
+            }
+        }
+
+        $previous = session(self::CONTINUE_PLAN . $siswa->id) ?: [];
+
+        $saved = [
+            'payment_scheme'    => $plan['scheme'],
+            'discount'          => $plan['discount'],
+            'notes'             => $plan['notes'],
+            'form_manual'       => $plan['formManual'],
+            'invoice_number'    => $previous['invoice_number'] ?? null,
+            'invoice_issued_at' => $previous['invoice_issued_at'] ?? null,
+        ];
+
+        if ($issue) {
+            if (empty($saved['invoice_number'])) {
+                do {
+                    $number = $payments->generateInvoiceNumber();
+                } while (ConvertDraft::where('invoice_number', $number)->exists());
+
+                $saved['invoice_number'] = $number;
+            }
+
+            $saved['invoice_issued_at'] = $saved['invoice_issued_at'] ?: now()->toIso8601String();
+        }
+
+        session([self::CONTINUE_PLAN . $siswa->id => $saved]);
+
+        return redirect()
+            ->route('admin.siswa.continue.payment', $siswa)
+            ->with('success', $issue
+                ? 'Invoice tagihan ' . $saved['invoice_number'] . ' sudah diterbitkan. Klik "Lihat Invoice" untuk membuka file-nya.'
+                : 'Tagihan tersimpan. Admin bisa melanjutkan nanti dan tetap bisa mengeditnya.');
+    }
+
+    // PDF invoice tagihan sebelum DP, selalu mengikuti rencana tagihan terbaru di session.
+    // Memakai InvoiceService::generateForDraft dengan ConvertDraft sementara (tidak disimpan ke database).
+    public function continueInvoice(Student $siswa, InvoiceService $invoices)
+    {
+        $draft = session(self::CONTINUE_DRAFT . $siswa->id);
+        $saved = session(self::CONTINUE_PLAN . $siswa->id) ?: [];
+
+        abort_unless($draft && ! empty($saved['invoice_issued_at']), 404, 'Invoice tagihan belum diterbitkan.');
+
+        [$registrationFee, $activityFee] = $this->continueFees($siswa);
+
+        $row = new ConvertDraft([
+            // biaya siswa lama dikirim lewat selection supaya invoice tidak memakai Pengaturan (aktivitas Rp0, pendaftaran sesuai aturan Lulus)
+            'selection'         => $draft + ['registration_fee' => $registrationFee, 'activity_fee' => $activityFee],
+            'payment_scheme'    => $saved['payment_scheme'] ?? 'Lunas',
+            'discount'          => $saved['discount'] ?? 0,
+            'notes'             => $saved['notes'] ?? null,
+            'form_manual'       => $saved['form_manual'] ?? [],
+            'invoice_number'    => $saved['invoice_number'] ?? null,
+            'invoice_issued_at' => $saved['invoice_issued_at'],
+        ]);
+
+        $candidate = $siswa->candidateStudent ?? new CandidateStudent(['name' => $siswa->name]);
+
+        return response($invoices->generateForDraft($row, $candidate), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $row->invoice_number . '.pdf"',
         ]);
     }
 
@@ -1540,8 +2111,9 @@ class SiswaController extends Controller
     public function continueStore(Request $request, Student $siswa, PaymentInstallmentService $payments)
     {
         $currentEnrollment = $siswa->activeEnrollment;
+        $additional        = $this->isAdditional($siswa);
 
-        if ($this->hasOutstandingBalance($currentEnrollment)) {
+        if (! $additional && $this->hasOutstandingBalance($currentEnrollment)) {
             return redirect()->route('admin.siswa.settle', $siswa);
         }
 
@@ -1554,44 +2126,27 @@ class SiswaController extends Controller
         $validated = $request->validate([
             'payment_scheme' => ['nullable', 'in:Lunas,Termin'],
             'discount'       => ['nullable', 'numeric', 'min:0'],
+            'notes'          => ['nullable', 'string', 'max:1000'],
             'amount_paid'    => ['required', 'numeric', 'min:1'],
             'payment_method' => ['required', Rule::in(['Transfer Bank', 'Cash', 'QRIS'])],
             'payment_date'   => ['required', 'date', 'before_or_equal:today'],
             'proof'          => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
-        ], [
+        ] + RegistrationFormService::manualRules('form_manual'), [
             'proof.required'               => 'Bukti pembayaran wajib diupload.',
             'payment_date.before_or_equal' => 'Tanggal pembayaran tidak boleh di masa depan.',
         ]);
 
         [$isPrivate, $package] = $this->resolveContinuePackage($draft);
-        [$registrationFee, $activityFee] = $this->continueFees($siswa);
 
-        $canInstallment = $this->continueAllowsInstallment($payments, $isPrivate, $package);
+        // Skema, diskon, biaya, total tagihan, jumlah termin, dan jatuh tempo: satu sumber yang sama dengan simpan tagihan
+        $plan = $this->continuePlan($siswa, $validated, $isPrivate, $package, $payments);
 
-        // Termin hanya berlaku kalau paket boleh dicicil DAN punya harga termin.
-        // Selain itu otomatis Lunas (private, HSK, dll).
-        $scheme = ($canInstallment
-            && ! $isPrivate
-            && $package->installment_price
-            && ($validated['payment_scheme'] ?? 'Lunas') === 'Termin')
-            ? 'Termin'
-            : 'Lunas';
-
-        $lesTotal = $scheme === 'Termin'
-            ? $package->totalFor('Termin')
-            : (float) $payments->packageTotalFor($package, $isPrivate);
-
-        $baseTotal  = $lesTotal + $registrationFee + $activityFee;
-        $discount   = round((float) ($validated['discount'] ?? 0), 2);
-        $amountPaid = round((float) $validated['amount_paid'], 2);
-
-        if ($discount >= $baseTotal) {
-            throw ValidationException::withMessages([
-                'discount' => 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
-            ]);
-        }
-
-        $totalBill = round($baseTotal - $discount, 2);
+        $scheme          = $plan['scheme'];
+        $registrationFee = $plan['registrationFee'];
+        $activityFee     = $plan['activityFee']; // selalu 0 untuk siswa
+        $discount        = $plan['discount'];
+        $totalBill       = $plan['totalBill'];
+        $amountPaid      = round((float) $validated['amount_paid'], 2);
 
         // Aturan DP: pembayaran pertama minimal sebesar biaya pendaftaran (kalau tidak dikenakan: biaya aktivitas)
         // dan tidak boleh melebihi total tagihan. Berlaku untuk skema Lunas maupun Termin.
@@ -1609,6 +2164,10 @@ class SiswaController extends Controller
             ]);
         }
 
+        // Nomor invoice yang sudah diterbitkan sebelum bayar dipakai lagi oleh pembayaran pertama
+        $savedPlan     = session(self::CONTINUE_PLAN . $siswa->id) ?: [];
+        $invoiceNumber = ! empty($savedPlan['invoice_issued_at']) ? ($savedPlan['invoice_number'] ?? null) : null;
+
         $classId   = $isPrivate ? null : ($draft['class_id'] ?? null);
         $newClass  = null; // kelas private baru yang dibuat di transaksi (untuk diajukan ke guru)
         $levelId   = $isPrivate ? null : ($package->level_id ?: ($draft['level_id'] ?? null));
@@ -1616,14 +2175,18 @@ class SiswaController extends Controller
 
         try {
             $enrollment = DB::transaction(function () use (
-                $siswa, $currentEnrollment, $draft, $isPrivate, $validated, $payments,
-                $registrationFee, $activityFee, $discount, $amountPaid, $totalBill, $classId, $levelId, $proofPath, $scheme,
+                $siswa, $currentEnrollment, $additional, $draft, $isPrivate, $validated, $payments,
+                $registrationFee, $activityFee, $discount, $amountPaid, $totalBill, $classId, $levelId, $proofPath, $scheme, $plan, $invoiceNumber,
                 &$newClass
             ) {
-                $currentEnrollment?->update(['status' => 'Completed']);
+                // Lanjut Program: program lama selesai dan kelas private lama ditutup.
+                // Tambah Program: program lama tetap berjalan, tidak disentuh.
+                if (! $additional) {
+                    $currentEnrollment?->update(['status' => 'Completed']);
 
-                // Kelas private lama (kalau tidak dipakai siswa lain) ditutup dan pertemuan yang belum terjadi dibatalkan
-                $this->releaseOldClass($currentEnrollment);
+                    // Kelas private lama (kalau tidak dipakai siswa lain) ditutup dan pertemuan yang belum terjadi dibatalkan
+                    $this->releaseOldClass($currentEnrollment);
+                }
 
                 // kuota kelas reguler (dikunci supaya dua admin tidak mengisi kursi terakhir bersamaan)
                 if ($classId) {
@@ -1696,8 +2259,18 @@ class SiswaController extends Controller
                     'discount'           => $discount,
                     // Skema bayar menentukan total tagihan (Lunas = price, Termin = installment_price x lama paket)
                     'payment_scheme'     => $scheme,
+                    // Jumlah termin dikunci mengikuti paket (selain Termin tetap 3)
+                    'termin_count'       => $plan['terminCount'],
+                    // Catatan & tanggal jatuh tempo dari bagian 1 dan 2 (tercetak di invoice dan formulir pendaftaran)
+                    'notes'              => $plan['notes'],
+                    'form_manual'        => $plan['formManual'] ?: null,
                     'requested_material' => $isPrivate ? ($draft['requested_material'] ?? null) : null,
                 ]);
+
+                // Program tambahan (bersamaan): tidak dihitung sebagai kelanjutan program lama di Retention Rate
+                if ($additional) {
+                    $new->forceFill(['is_additional_program' => true])->save();
+                }
 
                 $payments->recordPayment(
                     $new->load(['programPackage.program', 'privatePackage', 'student.currentLevel']),
@@ -1706,9 +2279,22 @@ class SiswaController extends Controller
                     $validated['payment_method'],
                     $validated['payment_date'],
                     $proofPath,
+                    $invoiceNumber, // nomor invoice tagihan yang sudah terbit (kalau ada), sama dengan alur calon siswa
                 );
 
-                $siswa->update(['status' => 'Active', 'join_date' => $validated['payment_date']]);
+                // join_date = tanggal pertama bergabung (dipakai kartu "Siswa Baru"), jangan ditimpa saat lanjut program
+                $siswa->forceFill(['status' => 'Active']);
+
+                if (! $siswa->join_date) {
+                    $siswa->join_date = $validated['payment_date'];
+                }
+
+                // Biaya aktivitas dibayar sekali seumur hidup: tandai saat pertama kali ditagihkan
+                if ($activityFee > 0 && ! $siswa->activity_fee_paid_at) {
+                    $siswa->activity_fee_paid_at = $validated['payment_date'];
+                }
+
+                $siswa->save();
 
                 return $new;
             });
@@ -1717,9 +2303,11 @@ class SiswaController extends Controller
             throw $e;
         }
 
-        session()->forget(self::CONTINUE_DRAFT . $siswa->id);
+        session()->forget([self::CONTINUE_DRAFT . $siswa->id, self::CONTINUE_PLAN . $siswa->id, self::ADDITIONAL_FLAG . $siswa->id]);
 
-        $message = "Siswa {$siswa->name} berhasil dilanjutkan ke program berikutnya.";
+        $message = $additional
+            ? "Program tambahan untuk {$siswa->name} berhasil ditambahkan."
+            : "Siswa {$siswa->name} berhasil dilanjutkan ke program berikutnya.";
 
         // Kelas private baru: ajukan ke guru di luar transaksi, supaya kegagalan pengajuan
         // tidak membatalkan pembayaran dan enrollment.
@@ -1822,6 +2410,19 @@ class SiswaController extends Controller
         }
 
         return $result;
+    }
+
+    /** Catatan otomatis untuk kelas yang sudah berjalan (null kalau belum ada pertemuan). Sama dengan alur calon siswa. */
+    private function midClassNote(?ClassModel $kelas, ?array $progress): ?string
+    {
+        if (! $kelas || ! $progress || $progress['done'] < 1) {
+            return null;
+        }
+
+        $dari = $progress['total'] > 0 ? " dari {$progress['total']}" : '';
+
+        return "Daftar di tengah kelas: kelas sudah berjalan {$progress['done']}{$dari} pertemuan, "
+            . "siswa mulai dari pertemuan ke-{$progress['next']}.";
     }
 
     /* =====================================================================

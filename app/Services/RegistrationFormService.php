@@ -39,7 +39,7 @@ class RegistrationFormService
             'jadwal' => 'Jadwal kelas (kosong kalau belum masuk kelas)',
             'total_pertemuan'   => 'Total pertemuan paket',
             'pertemuan_pertama' => 'Tanggal pertemuan pertama siswa ini',
-            'expired_date'      => 'Expired date (pertemuan pertama + 30 hari, untuk private)',
+            'expired_date'      => 'Expired date (pertemuan pertama + 1 bulan kalender, untuk private)',
             'materi'            => 'Materi yang diminta siswa (private)',
         ],
         'Biaya (siswa ini)' => [
@@ -48,12 +48,15 @@ class RegistrationFormService
             'biaya_les'         => 'Biaya les (harga paket)',
             'total_pembayaran'  => 'Total pembayaran',
             'diskon' => 'Diskon',
+            'biaya_home_visit' => 'Biaya Home Visit (Rp50.000 per pertemuan, Rp0 kalau bukan Home Visit)',
         ],
         'Pembayaran' => [
             'dp_pendaftaran_nominal' => 'Biaya pendaftaran: nominal',
             'dp_pendaftaran_tanggal' => 'Biaya pendaftaran: tanggal dibayar',
             'dp_aktivitas_nominal'   => 'Biaya aktivitas: nominal',
             'dp_aktivitas_tanggal'   => 'Biaya aktivitas: tanggal dibayar (kosong sampai lunas)',
+            'dp_home_visit_nominal'  => 'Biaya Home Visit: nominal (kosong kalau bukan Home Visit)',
+            'dp_home_visit_tanggal'  => 'Biaya Home Visit: tanggal dibayar (kosong sampai lunas)',
             'dp_awal_tanggal'        => 'Pembayaran pertama: tanggal',
             'termin1_lunas_nominal'  => 'Termin 1 / Lunas / Pelunasan: nominal',
             'termin1_lunas_tanggal'  => 'Termin 1 / Lunas / Pelunasan: tanggal',
@@ -69,8 +72,67 @@ class RegistrationFormService
             'termin2_tanggal'  => 'Termin 2: tanggal',
             'termin3_nominal'  => 'Termin 3: nominal (rencana jadwal, atau yang sudah dibayar)',
             'termin3_tanggal'  => 'Termin 3: tanggal',
+            'tabel_pembayaran' => 'Tabel pembayaran gabungan (Rincian | Jatuh Tempo | Nominal: pendaftaran, aktivitas, Home Visit kalau ada, lalu Lunas atau Termin 1..N)',
+            'tabel_termin'     => 'Tabel semua termin saja (format lama, dipertahankan untuk template yang sudah diedit)',
         ],
     ];
+
+    /** Kolom tanggal yang boleh diisi manual oleh admin (disimpan di class_enrollments.form_manual). */
+    public static function manualDateKeys(): array
+    {
+        $keys = ['dp_pendaftaran_tanggal', 'dp_aktivitas_tanggal', 'dp_home_visit_tanggal', 'termin1_lunas_tanggal'];
+
+        for ($n = 1; $n <= PaymentInstallmentService::TERMIN_MAX; $n++) {
+            $keys[] = "termin{$n}_tanggal";
+        }
+
+        return $keys;
+    }
+
+    /** Aturan validasi untuk isian tanggal manual (dipakai ConvertController). */
+    public static function manualRules(string $field = 'form_manual'): array
+    {
+        $rules = [$field => ['nullable', 'array']];
+
+        foreach (self::manualDateKeys() as $key) {
+            $rules["$field.$key"] = ['nullable', 'date'];
+        }
+
+        return $rules;
+    }
+
+    /**
+     * Buang kolom kosong / tidak dikenal dan rapikan tanggal ke Y-m-d sebelum disimpan.
+     * Kalau $terminCount diisi, tanggal termin di atas jumlah itu ikut dibuang.
+     */
+    public static function cleanManual(array $manual, ?int $terminCount = null): array
+    {
+        $clean = [];
+
+        foreach (self::manualDateKeys() as $key) {
+            $raw = $manual[$key] ?? null;
+
+            if ($raw === null || trim((string) $raw) === '') {
+                continue;
+            }
+
+            if (
+                $terminCount !== null
+                && preg_match('/^termin(\d+)_tanggal$/', $key, $m)
+                && (int) $m[1] > $terminCount
+            ) {
+                continue;
+            }
+
+            try {
+                $clean[$key] = Carbon::parse($raw)->toDateString();
+            } catch (\Throwable) {
+                // tanggal tidak valid: dibuang
+            }
+        }
+
+        return $clean;
+    }
 
     /**
      * PaymentInstallmentService opsional supaya tempat yang masih memakai
@@ -100,12 +162,188 @@ class RegistrationFormService
         $key = $enrollment->private_package_id ? 'form_private' : 'form_regular';
         $template = PrintTemplate::where('key', $key)->firstOrFail();
 
+        // Tanggal manual admin (disimpan saat konversi) menimpa tanggal otomatis
+        $manual = is_array($enrollment->form_manual) ? $enrollment->form_manual : [];
+        $values = $this->applyManual($this->valuesFor($student, $enrollment), $manual);
+
+        // Tabel pembayaran dibuat setelah tanggal manual (jatuh tempo dari admin) diterapkan
+        $isTermin    = $enrollment->payment_scheme === 'Termin';
+        $terminCount = $isTermin ? $this->installments()->terminCountFor($enrollment) : 0;
+
+        // Tabel gabungan: Pendaftaran, Aktivitas, lalu Lunas atau Termin 1..N dalam satu tabel
+        $values['tabel_pembayaran'] = $this->paymentTable($values, $isTermin, $terminCount);
+
+        // Format lama (tabel termin terpisah), tetap diisi supaya template yang sudah diedit admin tidak rusak
+        $values['tabel_termin'] = $isTermin ? $this->terminTable($values, $terminCount) : '';
+
         // Tabel pembayaran formulir reguler mengikuti skema siswa (Termin atau Lunas)
+        // Template private lama masih memakai tabel DP | LUNAS: samakan dengan tabel formulir reguler
+        $content = $enrollment->private_package_id
+            ? $this->useCombinedPaymentTable($template->content)
+            : $template->content;
+
         return $this->toPdf($this->render(
-            $template->content,
-            $this->valuesFor($student, $enrollment),
+            $content,
+            $values,
             $enrollment->payment_scheme === 'Termin',
         ));
+    }
+
+    /** Nama paket untuk baris skema Lunas (kembali ke "Lunas" kalau paket tidak ditemukan). */
+    private function lunasLabel(ClassEnrollment $enrollment): string
+    {
+        return (string) ($enrollment->programPackage?->package_name
+            ?? $enrollment->privatePackage?->package_name
+            ?? $enrollment->class?->programPackage?->package_name
+            ?? 'Lunas');
+    }
+
+    /**
+     * Jadwal tagihan satu enrollment (dipakai invoice tagihan), satu entri per komponen:
+     * Biaya Pendaftaran, Biaya Aktivitas, lalu Lunas (skema Lunas) atau Termin 1..N (skema Termin).
+     *
+     * - due       = jatuh tempo yang diinput admin (form_manual, Y-m-d), null kalau tidak diisi
+     * - nominal   = nominal komponen (sudah berformat Rp), komponen tanpa nominal dilewati
+     * - paid      = true kalau komponen sudah dibayar (ada tanggal bayar tercatat)
+     * - paid_date = tanggal bayar (Y-m-d), null kalau belum dibayar
+     *
+     * @return array<int, array{label:string, due:?string, nominal:string, paid:bool, paid_date:?string}>
+     */
+    public function billingRows(Student $student, ClassEnrollment $enrollment): array
+    {
+        $student->loadMissing('candidateStudent', 'currentLevel.category');
+
+        $enrollment->loadMissing([
+            'class.schedules',
+            'programPackage.program',
+            'privatePackage',
+            'packagePayments',
+        ]);
+
+        // Nilai otomatis (tanpa tanggal manual): tanggal komponen terisi hanya kalau sudah dibayar
+        $auto   = $this->valuesFor($student, $enrollment);
+        $manual = is_array($enrollment->form_manual) ? $enrollment->form_manual : [];
+
+        $isTermin = $enrollment->payment_scheme === 'Termin';
+
+        $lines = [
+            ['Biaya Pendaftaran', 'dp_pendaftaran'],
+            ['Biaya Aktivitas', 'dp_aktivitas'],
+            [(string) ($auto['dp_home_visit_label'] ?? 'Biaya Home Visit'), 'dp_home_visit'],
+        ];
+
+        if ($isTermin) {
+            $count = $this->installments()->terminCountFor($enrollment);
+
+            for ($n = 1; $n <= $count; $n++) {
+                $lines[] = ['Termin ' . $n, 'termin' . $n];
+            }
+        } else {
+            // Skema Lunas: baris memakai nama paket, bukan kata "Lunas"
+            $lines[] = [$this->lunasLabel($enrollment), 'termin1_lunas'];
+        }
+
+        $toDate = function ($raw): ?string {
+            if ($raw === null || trim((string) $raw) === '') {
+                return null;
+            }
+
+            try {
+                return Carbon::parse($raw)->toDateString();
+            } catch (\Throwable) {
+                return null;
+            }
+        };
+
+        $rows = [];
+
+        foreach ($lines as [$label, $prefix]) {
+            $nominal = (string) ($auto[$prefix . '_nominal'] ?? '');
+
+            if ($nominal === '') {
+                continue;
+            }
+
+            // Termin 1 dan "Termin 1 / Lunas" adalah satu isian yang sama
+            $dueRaw = $manual[$prefix . '_tanggal'] ?? null;
+
+            if ($dueRaw === null && $prefix === 'termin1') {
+                $dueRaw = $manual['termin1_lunas_tanggal'] ?? null;
+            }
+
+            // Home Visit dibayar bersama pendaftaran: tanpa jatuh tempo sendiri, ikut tanggal pendaftaran
+            if ($dueRaw === null && $prefix === 'dp_home_visit') {
+                $dueRaw = $manual['dp_pendaftaran_tanggal'] ?? null;
+            }
+
+            $paidRaw  = (string) ($auto[$prefix . '_tanggal'] ?? '');
+            $paidDate = null;
+
+            if ($paidRaw !== '') {
+                try {
+                    $paidDate = Carbon::createFromFormat('d/m/Y', $paidRaw)->toDateString();
+                } catch (\Throwable) {
+                    $paidDate = null;
+                }
+            }
+
+            $rows[] = [
+                'label'     => $label,
+                'due'       => $toDate($dueRaw),
+                'nominal'   => $nominal,
+                'paid'      => $paidDate !== null,
+                'paid_date' => $paidDate,
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Ganti blok tabel lama formulir private (catatan "Pembayaran Terisi Otomatis" + tabel
+     * Keterangan | DP | LUNAS) dengan tabel gabungan {tabel_pembayaran}
+     * (Rincian Pembayaran | Jatuh Tempo | Nominal), sama seperti formulir reguler.
+     * Kalau template sudah memakai {tabel_pembayaran} atau polanya tidak ditemukan, dibiarkan apa adanya.
+     */
+    private function useCombinedPaymentTable(string $html): string
+    {
+        if (str_contains($html, '{tabel_pembayaran}')) {
+            return $html;
+        }
+
+        $pos = stripos($html, 'Pembayaran Terisi Otomatis');
+
+        if ($pos === false) {
+            return $html;
+        }
+
+        $before = substr($html, 0, $pos);
+
+        // Awal blok = tag <p>/<div> terdekat sebelum kalimat penanda
+        if (preg_match_all('/<(?:p|div)\b/i', $before, $m, PREG_OFFSET_CAPTURE) && $m[0]) {
+            $start = end($m[0])[1];
+        } else {
+            $start = strrpos($before, '<');
+        }
+
+        // Akhir blok = </table> pertama setelah header "LUNAS" (tabel DP/LUNAS)
+        $lunas = strpos($html, 'LUNAS', $pos);
+        $close = $lunas === false ? false : stripos($html, '</table>', $lunas);
+
+        if ($start === false || $close === false) {
+            return $html;
+        }
+
+        $end = $close + strlen('</table>');
+
+        if (stripos(substr($html, $start, $end - $start), '<table') === false) {
+            return $html;
+        }
+
+        $replacement = '<p style="margin:0 0 4px;"><em>*Khusus Pembayaran Cicilan Termin wajib di isi tanggalnya dan di tandatangani.</em></p>'
+            . '{tabel_pembayaran}';
+
+        return substr($html, 0, $start) . $replacement . substr($html, $end);
     }
 
     /** Pratinjau dengan data contoh (isi editor yang belum disimpan pun bisa). */
@@ -180,6 +418,10 @@ class RegistrationFormService
 
         $discount = (float) $enrollment->discount;
 
+        // Biaya Home Visit (kelas private Home Visit): bagian dari tagihan paket, Rp50.000 per pertemuan
+        $homeVisitFee      = (float) ($this->installments()->componentsDue($enrollment)['home_visit'] ?? 0);
+        $homeVisitMeetings = $homeVisitFee > 0 ? $this->installments()->homeVisitMeetingsFor($enrollment) : 0;
+
         $firstSession = $this->firstSessionFor($enrollment);
 
         $values = [
@@ -205,9 +447,11 @@ class RegistrationFormService
 
             'total_pertemuan'   => e($package?->total_meetings),
             'pertemuan_pertama' => $firstSession ? e(Carbon::parse($firstSession->session_date)->format('d/m/Y')) : '',
-            // Penggantian hari private berlaku maksimal 30 hari sejak pertemuan pertama
+            // Expired paket private = pertemuan pertama + 1 bulan kalender (EnrollmentExpiryService)
             'expired_date'      => ($firstSession && $enrollment->private_package_id)
-                ? e(Carbon::parse($firstSession->session_date)->addDays(30)->format('d/m/Y'))
+                ? e(app(EnrollmentExpiryService::class)
+                    ->packageExpiry($enrollment, Carbon::parse($firstSession->session_date))
+                    ?->format('d/m/Y'))
                 : '',
             'materi'            => $enrollment->private_package_id && filled($enrollment->requested_material)
                 ? nl2br(e(trim($enrollment->requested_material)))
@@ -217,20 +461,21 @@ class RegistrationFormService
             'biaya_aktivitas'   => $this->rupiah($activityFee),
             'biaya_les'         => $this->rupiah($lesTotal),
             'diskon'            => $this->rupiah($discount),
-            'total_pembayaran'  => $this->rupiah(max($lesTotal + $registrationFee + $activityFee - $discount, 0)),
+            'biaya_home_visit'  => $this->rupiah($homeVisitFee),
+            'total_pembayaran'  => $this->rupiah(max($lesTotal + $registrationFee + $activityFee + $homeVisitFee - $discount, 0)),
         ];
 
         // Pembayaran dipetakan ke kolom berdasarkan tahapnya
         $slots = [];
 
         foreach ($enrollment->packagePayments->sortBy('id') as $payment) {
-            $slot = match ($payment->payment_stage) {
-                'DP'                  => 'dp',
-                'Lunas', 'Pelunasan'  => 'lunas',
-                'Termin 1'            => 'termin1',
-                'Termin 2'            => 'termin2',
-                'Termin 3'            => 'termin3',
-                default               => null,
+            $stage = (string) $payment->payment_stage;
+
+            $slot = match (true) {
+                $stage === 'DP'                                   => 'dp',
+                in_array($stage, ['Lunas', 'Pelunasan'], true)    => 'lunas',
+                (bool) preg_match('/^Termin (\d+)$/', $stage, $m) => 'termin' . $m[1],
+                default                                           => null,
             };
 
             if ($slot && ! isset($slots[$slot])) {
@@ -242,7 +487,9 @@ class RegistrationFormService
             }
         }
 
-        foreach (['dp', 'lunas', 'dp_lunas', 'termin1', 'termin2', 'termin3'] as $slot) {
+        $terminSlots = array_map(fn (int $n) => 'termin' . $n, range(1, PaymentInstallmentService::TERMIN_MAX));
+
+        foreach (array_merge(['dp', 'lunas', 'dp_lunas'], $terminSlots) as $slot) {
             $payment = $slots[$slot] ?? null;
 
             $values[$slot . '_nominal'] = $payment ? $this->rupiah((float) $payment->amount_paid) : '';
@@ -264,6 +511,8 @@ class RegistrationFormService
         $actPaid  = 0.0;
         $regDate  = null;
         $actDate  = null;
+        $hvPaid   = 0.0;
+        $hvDate   = null;
         $lesByStage = [];
 
         foreach ($ordered as $payment) {
@@ -272,6 +521,11 @@ class RegistrationFormService
 
             $regPaid += $parts['pendaftaran'];
             $actPaid += $parts['aktivitas'];
+            $hvPaid  += (float) ($parts['home_visit'] ?? 0);
+
+            if (($parts['home_visit'] ?? 0) > 0) {
+                $hvDate = $payment->payment_date;
+            }
 
             if ($parts['pendaftaran'] > 0) {
                 $regDate = $payment->payment_date;
@@ -291,6 +545,12 @@ class RegistrationFormService
         $values['dp_aktivitas_nominal']   = $due['aktivitas'] > 0 ? $this->rupiah($due['aktivitas']) : '';
         $values['dp_aktivitas_tanggal']   = ($due['aktivitas'] > 0 && $actPaid + 0.005 >= $due['aktivitas']) ? $fmt($actDate) : '';
 
+        $hvDue = (float) ($due['home_visit'] ?? 0);
+
+        $values['dp_home_visit_nominal']  = $hvDue > 0 ? $this->rupiah($hvDue) : '';
+        $values['dp_home_visit_tanggal']  = ($hvDue > 0 && $hvPaid + 0.005 >= $hvDue) ? $fmt($hvDate) : '';
+        $values['dp_home_visit_label']    = 'Biaya Home Visit' . ($homeVisitMeetings > 0 ? ' (' . $homeVisitMeetings . ' pertemuan)' : '');
+
         $values['termin1_lunas_nominal'] = '';
         $values['termin1_lunas_tanggal'] = '';
 
@@ -306,13 +566,13 @@ class RegistrationFormService
                     $values['termin1_lunas_tanggal'] = $fmt($les['date']);
                 }
             } elseif ($enrollment->payment_scheme === 'Termin') {
-                // Termin 1-3: nominal sesuai kesepakatan (sisa biaya les dibagi 3); yang sudah dibayar memakai
-                // nominal sebenarnya. Aktivitas yang belum lunas ada di kolom Aktivitas, bukan di Termin 1.
+                // Termin 1..N: nominal sesuai kesepakatan (sisa biaya les dibagi sesuai jumlah termin); yang sudah
+                // dibayar memakai nominal sebenarnya. Aktivitas yang belum lunas ada di kolom Aktivitas, bukan di Termin 1.
                 $shares = $this->installments()->terminLesShares($enrollment, $dp)['shares'];
 
-                foreach ([1, 2, 3] as $n) {
+                foreach (range(1, count($shares)) as $n) {
                     $paid   = $lesByStage['Termin ' . $n] ?? null;
-                    $amount = $paid ? $paid['amount'] : $shares[$n - 1];
+                    $amount = $paid ? $paid['amount'] : ($shares[$n - 1] ?? 0);
                     $text   = $amount > 0 ? $this->rupiah($amount) : '';
                     $date   = $paid ? $fmt($paid['date']) : '';
 
@@ -341,7 +601,7 @@ class RegistrationFormService
         // Formulir private (kolom DP / Lunas): nominal terisi otomatis dari tagihan,
         // tanggal tetap kosong sampai benar-benar dibayar.
         if ($enrollment->private_package_id) {
-            $total  = max($lesTotal + $registrationFee + $activityFee - $discount, 0);
+            $total  = max($lesTotal + $registrationFee + $activityFee + $homeVisitFee - $discount, 0);
             $dpPaid = (float) ($slots['dp']->amount_paid ?? 0);
 
             if (! isset($slots['lunas'])) {
@@ -387,6 +647,25 @@ class RegistrationFormService
 
         $values['logo'] = $this->logoTag();
 
+        // Contoh tabel termin (3 baris) supaya tata letaknya terlihat di pratinjau editor
+        $sample = [];
+
+        foreach (range(1, 3) as $n) {
+            $sample["termin{$n}_tanggal"] = '[Tanggal]';
+            $sample["termin{$n}_nominal"] = '[Nominal]';
+        }
+
+        $values['tabel_termin'] = $this->terminTable($sample, 3);
+
+        $sample['dp_home_visit_label'] = 'Biaya Home Visit';
+
+        foreach (['dp_pendaftaran', 'dp_aktivitas', 'dp_home_visit', 'termin1_lunas'] as $prefix) {
+            $sample[$prefix . '_tanggal'] = '[Tanggal]';
+            $sample[$prefix . '_nominal'] = '[Nominal]';
+        }
+
+        $values['tabel_pembayaran'] = $this->paymentTable($sample, true, 3);
+
         return $values;
     }
 
@@ -404,6 +683,136 @@ class RegistrationFormService
     private function rupiah(float $amount): string
     {
         return 'Rp' . number_format($amount, 0, ',', '.');
+    }
+
+    /**
+     * Tabel pembayaran gabungan (satu tabel): Rincian Pembayaran | Jatuh Tempo | Nominal.
+     * Baris: Biaya Pendaftaran, Biaya Aktivitas, lalu "Lunas" (skema Lunas) atau Termin 1..N (skema Termin,
+     * sebanyak $terminCount). Tanggal = jatuh tempo yang diinput admin saat konversi (form_manual);
+     * kalau tidak diisi, tetap memakai tanggal otomatis seperti sebelumnya.
+     * Nilai di $values sudah berformat (rupiah / d/m/Y), jadi aman dimasukkan ke HTML.
+     */
+    private function paymentTable(array $values, bool $termin, int $terminCount): string
+    {
+        $lines = [
+            ['Biaya Pendaftaran', 'dp_pendaftaran'],
+            ['Biaya Aktivitas', 'dp_aktivitas'],
+        ];
+
+        // Baris Biaya Home Visit hanya muncul kalau kelas private ini Home Visit
+        if (($values['dp_home_visit_nominal'] ?? '') !== '') {
+            $lines[] = [(string) ($values['dp_home_visit_label'] ?? 'Biaya Home Visit'), 'dp_home_visit'];
+        }
+
+        if ($termin) {
+            for ($n = 1; $n <= $terminCount; $n++) {
+                $lines[] = ['Termin ' . $n, 'termin' . $n];
+            }
+        } else {
+            // Skema Lunas: baris memakai nama paket (sudah di-escape di $values['paket']), bukan kata "Lunas"
+            $lines[] = [(($values['paket'] ?? '') !== '' ? $values['paket'] : 'Lunas'), 'termin1_lunas'];
+        }
+
+        // Baris dipadatkan kalau terlalu banyak supaya formulir tidak meluber ke halaman berikutnya
+        $height = count($lines) <= 6 ? 22 : 18;
+
+        $base  = 'border:1px solid #000;padding:2px 6px;vertical-align:middle;text-align:center;';
+        $head  = $base . 'background:#e6e6e6;font-weight:bold;font-size:12pt;';
+        $cell  = $base . 'height:' . $height . 'px;';
+        $label = $cell . 'text-align:left;font-weight:bold;';
+
+        $rows = '';
+
+        foreach ($lines as [$name, $prefix]) {
+            $tanggal = $values[$prefix . '_tanggal'] ?? '';
+            $nominal = $values[$prefix . '_nominal'] ?? '';
+
+            $rows .= '<tr>'
+                . '<td style="' . $label . '">' . $name . '</td>'
+                . '<td style="' . $cell . '">' . ($tanggal === '' ? '&nbsp;' : $tanggal) . '</td>'
+                . '<td style="' . $cell . '">' . ($nominal === '' ? '&nbsp;' : $nominal) . '</td>'
+                . '</tr>';
+        }
+
+        return '<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">'
+            . '<tr>'
+            . '<th style="' . $head . 'width:34%;text-align:left;">Rincian Pembayaran</th>'
+            . '<th style="' . $head . 'width:33%;">Jatuh Tempo</th>'
+            . '<th style="' . $head . 'width:33%;">Nominal</th>'
+            . '</tr>' . $rows . '</table>';
+    }
+
+    /**
+     * Tabel termin untuk formulir: satu baris per termin (Termin | Tanggal | Nominal).
+     * Gaya & lebar kolom (20% / 40% / 40%) disamakan dengan tabel DP (Pendaftaran | Aktivitas)
+     * di PrintTemplateSeeder, jadi garis kolom kedua tabel lurus. Tinggi baris mengecil kalau
+     * terminnya banyak supaya formulir tidak meluber ke halaman berikutnya.
+     * Nilai di $values sudah berformat (rupiah / d/m/Y), jadi aman dimasukkan ke HTML.
+     */
+    private function terminTable(array $values, int $count): string
+    {
+        $height = $count <= 4 ? 40 : 30;
+
+        $base  = 'border:1px solid #000;padding:4px 6px;vertical-align:middle;text-align:center;';
+        $head  = $base . 'background:#e6e6e6;font-weight:bold;font-size:12pt;';
+        $cell  = $base . 'height:' . $height . 'px;';
+        $label = $cell . 'text-align:left;font-weight:bold;';
+
+        $rows = '';
+
+        for ($n = 1; $n <= $count; $n++) {
+            $nominal = $values["termin{$n}_nominal"] ?? '';
+            $tanggal = $values["termin{$n}_tanggal"] ?? '';
+
+            $rows .= '<tr>'
+                . '<td style="' . $label . '">Termin ' . $n . '</td>'
+                . '<td style="' . $cell . '">' . ($tanggal === '' ? '&nbsp;' : $tanggal) . '</td>'
+                . '<td style="' . $cell . '">' . ($nominal === '' ? '&nbsp;' : $nominal) . '</td>'
+                . '</tr>';
+        }
+
+        return '<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">'
+            . '<tr>'
+            . '<th style="' . $head . 'width:20%;text-align:left;">Termin</th>'
+            . '<th style="' . $head . 'width:40%;">Tanggal</th>'
+            . '<th style="' . $head . 'width:40%;">Nominal</th>'
+            . '</tr>' . $rows . '</table>';
+    }
+
+    /** Timpa tanggal otomatis dengan tanggal manual; yang tidak diisi tetap otomatis. */
+    private function applyManual(array $values, array $manual): array
+    {
+        foreach (self::manualDateKeys() as $key) {
+            $raw = $manual[$key] ?? null;
+
+            if ($raw === null || trim((string) $raw) === '') {
+                continue;
+            }
+
+            try {
+                $values[$key] = Carbon::parse($raw)->format('d/m/Y');
+            } catch (\Throwable) {
+                // tanggal tidak valid: abaikan
+            }
+        }
+
+        // Home Visit dibayar bersama pendaftaran: kalau tanggalnya belum diisi, ikut tanggal pendaftaran
+        if (
+            ($values['dp_home_visit_nominal'] ?? '') !== ''
+            && ($values['dp_home_visit_tanggal'] ?? '') === ''
+            && filled($manual['dp_pendaftaran_tanggal'] ?? null)
+        ) {
+            $values['dp_home_visit_tanggal'] = $values['dp_pendaftaran_tanggal'];
+        }
+
+        // Kolom "Termin 1 / Lunas" dan "Termin 1" adalah satu isian yang sama
+        if (filled($manual['termin1_lunas_tanggal'] ?? null)) {
+            $values['termin1_tanggal'] = $values['termin1_lunas_tanggal'];
+        } elseif (filled($manual['termin1_tanggal'] ?? null)) {
+            $values['termin1_lunas_tanggal'] = $values['termin1_tanggal'];
+        }
+
+        return $values;
     }
 
     private function levelLabel(Student $student): ?string

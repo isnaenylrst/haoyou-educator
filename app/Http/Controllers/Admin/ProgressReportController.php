@@ -20,8 +20,8 @@ use Illuminate\Support\Str;
  *
  * Admin memantau dua hal:
  *  1. Tab "Laporan": semua laporan beserta tahap prosesnya (Draft, Dikembalikan, Menunggu Review, Disetujui).
- *     Status follow up (lanjut les atau tidak) bisa dicatat untuk SEMUA laporan. Lihat/Unduh PDF hanya
- *     untuk laporan yang sudah disetujui Kurikulum (status = Submitted + reviewed_at terisi).
+ *     Lihat/Unduh PDF hanya untuk laporan yang sudah disetujui Kurikulum (status = Submitted + reviewed_at terisi).
+ *     Follow up kelanjutan les siswa dicatat di halaman Siswa (EnrollmentFollowUp), bukan di sini.
  *  2. Tab "Belum Diisi": progress report yang sudah jatuh tempo (tiap 3 bulan sejak siswa masuk kelas,
  *     atau pertemuan terakhir kalau kelas kurang dari 3 bulan) tetapi belum dikirim laoshi.
  *     Laoshi bisa diingatkan lewat notifikasi, sama seperti Jurnal Mengajar.
@@ -45,11 +45,6 @@ class ProgressReportController extends Controller
 
         $search    = trim((string) $request->query('search', ''));
         $teacherId = $request->integer('teacher_id') ?: null;
-
-        $fu = $request->query('follow_up');
-        if (! in_array($fu, ProgressReport::FOLLOW_UPS, true)) {
-            $fu = null;
-        }
 
         $proses = $request->query('proses');
         if (! in_array($proses, self::PROSES, true)) {
@@ -90,9 +85,6 @@ class ProgressReportController extends Controller
             'terbit'        => $approved()->count(),
             'belum'         => $missing->count(),
             'teachers_late' => $missing->pluck('teacher.id')->unique()->count(),
-            'belum_fu'      => ProgressReport::where('follow_up_status', 'Belum')->count(),
-            'lanjut'        => ProgressReport::where('follow_up_status', 'Lanjut')->count(),
-            'tidak'         => ProgressReport::where('follow_up_status', 'Tidak Lanjut')->count(),
             'menunggu'      => ProgressReport::where('status', ProgressReport::SUBMITTED)->whereNull('reviewed_at')->count(),
             'draft'         => ProgressReport::where('status', 'Draft')->count(),
             'total'         => ProgressReport::count(),
@@ -120,7 +112,6 @@ class ProgressReportController extends Controller
                     'Menunggu Review' => $q->where('status', ProgressReport::SUBMITTED)->whereNull('reviewed_at'),
                     default           => $q->where('status', ProgressReport::SUBMITTED)->whereNotNull('reviewed_at'),
                 })
-                ->when($fu, fn ($q) => $q->where('follow_up_status', $fu))
                 ->orderByDesc('id')
                 ->paginate(15)
                 ->withQueryString();
@@ -133,21 +124,6 @@ class ProgressReportController extends Controller
         return view('admin.progress-report', compact(
             'tab', 'reports', 'missingPage', 'byTeacher', 'stats', 'teachers'
         ));
-    }
-
-    /** Catat status follow up. Berlaku untuk semua laporan, apa pun tahap prosesnya. */
-    public function followUp(Request $request, ProgressReport $report)
-    {
-        $data = $request->validate([
-            'follow_up_status' => ['required', 'in:' . implode(',', ProgressReport::FOLLOW_UPS)],
-            'follow_up_note'   => ['nullable', 'string', 'max:1000'],
-        ]);
-
-        $report->update($data + [
-            'followed_up_at' => $data['follow_up_status'] === 'Belum' ? null : now(),
-        ]);
-
-        return back()->with('success', 'Status follow up diperbarui.');
     }
 
     /**

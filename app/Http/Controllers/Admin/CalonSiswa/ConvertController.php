@@ -7,6 +7,7 @@ use App\Models\CandidateStudent;
 use App\Models\ClassEnrollment;
 use App\Models\ClassModel;
 use App\Models\ClassSchedule;
+use App\Models\ConvertDraft;
 use App\Models\Level;
 use App\Models\PrivatePackage;
 use App\Models\ProgramLevel;
@@ -20,7 +21,10 @@ use App\Services\ClassCapacityService;
 use App\Services\ClassOfferService;
 use App\Services\ClassScheduleService;
 use App\Services\ClassSessionService;
+use App\Services\ExtraFeeService;
+use App\Services\InvoiceService;
 use App\Services\PaymentInstallmentService;
+use App\Services\RegistrationFormService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -40,6 +44,7 @@ class ConvertController extends Controller
         private ClassSessionService $sessions,
         private ClassCapacityService $capacity,
         private ClassOfferService $offers,
+        private InvoiceService $invoices,
     ) {
     }
 
@@ -137,7 +142,7 @@ class ConvertController extends Controller
         $defaultPackageType = $candidateStudent->private_package_id ? 'private' : 'program';
 
         // Pilihan step 1 sebelumnya (kalau admin kembali dari step 2)
-        $draft = session(self::SESSION_KEY . $candidateStudent->id, []);
+        $draft = $this->selectionDraft($candidateStudent) ?? [];
 
         return view('admin.calon-siswa.convert', compact(
             'candidateStudent',
@@ -180,7 +185,12 @@ class ConvertController extends Controller
             'requested_material' => [Rule::requiredIf($isPrivate), 'nullable', 'string', 'max:2000'],
 
             // kelas private BARU: tanpa guru, guru diajukan setelah convert
-            'delivery_mode'          => [Rule::requiredIf($needsNewClass), 'nullable', Rule::in(['Offline', 'Online'])],
+            'delivery_mode'          => [Rule::requiredIf($needsNewClass), 'nullable', Rule::in(['Offline', 'Online', 'Home Visit'])],
+            // Alamat tujuan guru: wajib kalau kelas private baru berlokasi Home Visit
+            'home_visit_address'     => [
+                Rule::requiredIf($needsNewClass && $request->input('delivery_mode') === 'Home Visit'),
+                'nullable', 'string', 'max:500',
+            ],
             'start_date'             => [Rule::requiredIf($needsNewClass), 'nullable', 'date'],
             'end_date'               => ['nullable', 'date', 'after_or_equal:start_date'],
             'schedules'              => [Rule::requiredIf($needsNewClass), 'nullable', 'array', 'min:1'],
@@ -198,6 +208,7 @@ class ConvertController extends Controller
             'offer_teacher_ids.required_if' => 'Centang minimal satu guru, atau pilih opsi pengajuan lain.',
             'requested_material.required' => 'Materi yang diminta siswa private wajib diisi.',
             'delivery_mode.required'     => 'Mode kelas wajib dipilih.',
+            'home_visit_address.required' => 'Alamat Home Visit wajib diisi.',
             'start_date.required'        => 'Tanggal mulai wajib diisi.',
             'schedules.required'         => 'Tambahkan minimal satu jadwal mingguan.',
             'schedules.min'              => 'Tambahkan minimal satu jadwal mingguan.',
@@ -217,6 +228,8 @@ class ConvertController extends Controller
 
             unset(
                 $validated['delivery_mode'],
+                $validated['home_visit'],
+                $validated['home_visit_address'],
                 $validated['start_date'],
                 $validated['end_date'],
                 $validated['schedules'],
@@ -224,11 +237,25 @@ class ConvertController extends Controller
                 $validated['offer_teacher_ids']
             );
         } elseif ($needsNewClass) {
-            // Ruangan mengikuti mode kelas + cek jadwal bertabrakan di form yang sama
+            // Mode "Home Visit" disimpan apa adanya di classes.delivery_mode. Pertemuan awal dibuat sebagai
+            // Home Visit (tanpa ruangan, dibayar di step 2); pertemuan yang ditambahkan belakangan tetap
+            // berlokasi Studio, jadi tidak ada home visit gratis.
+            $homeVisit = $validated['delivery_mode'] === 'Home Visit';
+            $validated['home_visit'] = $homeVisit;
+
+            // Cek jadwal bertabrakan di form yang sama. Ruangan TIDAK wajib untuk kelas private:
+            // dikosongkan di sini, diisi nanti lewat Ubah Jadwal (kelas diberi peringatan "ruangan belum diisi").
             $validated['schedules'] = $this->classes->normalizeSchedules(
                 $validated['schedules'],
-                $validated['delivery_mode']
+                $validated['delivery_mode'],
+                true
             );
+
+            if ($homeVisit) {
+                $validated['home_visit_address'] = trim((string) $validated['home_visit_address']);
+            } else {
+                unset($validated['home_visit_address']);
+            }
 
             // Tanggal selesai otomatis kalau dikosongkan
             if (empty($validated['end_date'])) {
@@ -248,6 +275,8 @@ class ConvertController extends Controller
                 $validated['join_class_id'],
                 $validated['requested_material'],
                 $validated['delivery_mode'],
+                $validated['home_visit'],
+                $validated['home_visit_address'],
                 $validated['start_date'],
                 $validated['end_date'],
                 $validated['schedules'],
@@ -257,6 +286,13 @@ class ConvertController extends Controller
         }
 
         session([self::SESSION_KEY . $candidateStudent->id => $validated]);
+
+        // Simpan juga ke database supaya tagihan di step 2 tetap ada walau admin keluar atau sesi habis.
+        // Skema, diskon, jatuh tempo, dan nomor invoice yang sudah tersimpan tidak ikut terhapus.
+        ConvertDraft::updateOrCreate(
+            ['candidate_student_id' => $candidateStudent->id],
+            ['selection' => $validated]
+        );
 
         return redirect()->route('admin.calon-siswa.convert.step2', $candidateStudent);
     }
@@ -268,7 +304,7 @@ class ConvertController extends Controller
     {
         abort_if($candidateStudent->student()->exists(), 404, 'Calon siswa ini sudah menjadi siswa.');
 
-        $draft = session(self::SESSION_KEY . $candidateStudent->id);
+        $draft = $this->selectionDraft($candidateStudent);
 
         if (! $draft) {
             return redirect()
@@ -286,16 +322,21 @@ class ConvertController extends Controller
         $activityFee     = (float) Setting::get('activity_fee', 0);
         $months          = $this->payments->monthsForPackage($package, $isPrivate);
 
+        // Home Visit (kelas private baru) ikut total tagihan: jumlah pertemuan x tarif per pertemuan
+        $homeVisitTotal  = $this->homeVisitFee($draft, $isPrivate, $package);
+        $homeVisit       = $homeVisitTotal > 0;
+
         // Harga lunas (skema "Lunas")
         $lesTotal        = (float) $this->payments->packageTotalFor($package, $isPrivate);
-        $totalBill       = $lesTotal + $registrationFee + $activityFee;
+        $totalBill       = $lesTotal + $registrationFee + $activityFee + $homeVisitTotal;
 
-        // Harga termin (installment_price x lama paket). null = paket ini tidak punya harga termin khusus
-        $lesTotalTermin  = (! $isPrivate && $package->installment_price)
+        // Harga termin (installment_price x jumlah termin; paket tanpa harga termin memakai harga lunas).
+        // null = paket ini tidak bisa termin
+        $lesTotalTermin  = (! $isPrivate && $package->supportsInstallment())
             ? $package->totalFor('Termin')
             : null;
         $totalBillTermin = $lesTotalTermin !== null
-            ? $lesTotalTermin + $registrationFee + $activityFee
+            ? $lesTotalTermin + $registrationFee + $activityFee + $homeVisitTotal
             : null;
 
         // Kelas yang dipilih di step 1 (reguler atau private yang digabung): tampilkan progres
@@ -305,11 +346,14 @@ class ConvertController extends Controller
         $chosenProgress = $chosenClass ? $this->meetingProgress($chosenClass) : null;
         $midClassNote   = $this->midClassNote($chosenClass, $chosenProgress);
 
+        $draftPlan = $this->draftRow($candidateStudent);
+
         return view('admin.calon-siswa.convert', compact(
             'candidateStudent',
             'package',
             'isPrivate',
             'canInstallment',
+            'draftPlan',
             'registrationFee',
             'activityFee',
             'months',
@@ -320,7 +364,10 @@ class ConvertController extends Controller
             'midClassNote',
             'chosenClass',
             'chosenProgress'
-        ))->with('step', 2);
+        ))->with('step', 2)
+            ->with('invoiceFlow', true)
+            ->with('homeVisit', $homeVisit)
+            ->with('homeVisitTotal', $homeVisitTotal);
     }
 
     /* =====================================================================
@@ -331,7 +378,7 @@ class ConvertController extends Controller
     {
         abort_if($candidateStudent->student()->exists(), 404, 'Calon siswa ini sudah menjadi siswa.');
 
-        $draft = session(self::SESSION_KEY . $candidateStudent->id);
+        $draft = $this->selectionDraft($candidateStudent);
 
         if (! $draft) {
             return redirect()
@@ -347,7 +394,7 @@ class ConvertController extends Controller
             'payment_method' => 'required|string|max:100',
             'payment_date'   => 'required|date|before_or_equal:today',
             'proof'          => 'required|file|mimes:jpg,jpeg,png,pdf|max:4096',
-        ], [
+        ] + RegistrationFormService::manualRules('form_manual'), [
             'proof.required'               => 'Bukti pembayaran wajib diupload.',
             'payment_date.before_or_equal' => 'Tanggal pembayaran tidak boleh di masa depan.',
         ]);
@@ -356,30 +403,16 @@ class ConvertController extends Controller
 
         $canInstallment = $this->payments->allowsInstallment($isPrivate, $package);
 
-        // Termin hanya berlaku kalau paket boleh dicicil DAN punya harga termin.
-        // Selain itu otomatis Lunas (private, HSK, dll).
-        $scheme = ($canInstallment
-            && ! $isPrivate
-            && $package->installment_price
-            && ($validated['payment_scheme'] ?? 'Lunas') === 'Termin')
-            ? 'Termin'
-            : 'Lunas';
+        // Skema, diskon, total tagihan, jumlah termin, dan tanggal jatuh tempo (aturan sama dengan simpan tagihan)
+        $plan = $this->resolvePlan($validated, $isPrivate, $package, $this->homeVisitFee($draft, $isPrivate, $package));
 
-        $registrationFee = (float) Setting::get('registration_fee', 0);
-        $activityFee     = (float) Setting::get('activity_fee', 0);
-        $discount        = round((float) ($validated['discount'] ?? 0), 2);
-        $lesTotal        = $scheme === 'Termin'
-            ? $package->totalFor('Termin')
-            : (float) $this->payments->packageTotalFor($package, $isPrivate);
-        $baseTotal       = $lesTotal + $registrationFee + $activityFee;
-
-        if ($discount >= $baseTotal) {
-            throw ValidationException::withMessages([
-                'discount' => 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
-            ]);
-        }
-
-        $totalBill = $baseTotal - $discount;
+        $scheme          = $plan['scheme'];
+        $registrationFee = $plan['registrationFee'];
+        $activityFee     = $plan['activityFee'];
+        $discount        = $plan['discount'];
+        $totalBill       = $plan['totalBill'];
+        $terminCount     = $plan['terminCount'];
+        $formManual      = $plan['formManual'];
 
         // Aturan DP: pembayaran pertama minimal sebesar biaya pendaftaran dan tidak boleh melebihi total tagihan.
         // Berlaku untuk skema Lunas maupun Termin (PaymentInstallmentService mengecek ulang saat dicatat).
@@ -398,10 +431,18 @@ class ConvertController extends Controller
             ]);
         }
 
+        // Nomor invoice tagihan yang sudah diterbitkan sebelum bayar dipakai lagi oleh pembayaran pertama
+        $draftRow = $this->draftRow($candidateStudent);
+
+        // Home visit dipilih di step 1 (kelas private baru): semua pertemuan sudah dibuat sebagai Home Visit.
+        // Biayanya (jumlah pertemuan x tarif) sudah masuk total tagihan, jadi dibayar lewat nominal pembayaran
+        // yang sama dan dialokasikan PaymentInstallmentService: pendaftaran, aktivitas, Home Visit, lalu les.
+        $homeVisit = $isPrivate && ! empty($draft['home_visit']) && empty($draft['join_class_id']);
+
         $proofPath = $request->file('proof')->store('bukti-pembayaran', 'public');
 
         try {
-            $enrollment = DB::transaction(function () use ($validated, $draft, $candidateStudent, $isPrivate, $levelId, $proofPath, $registrationFee, $activityFee, $discount, $totalBill, $scheme) {
+            $enrollment = DB::transaction(function () use ($validated, $draft, $candidateStudent, $isPrivate, $levelId, $proofPath, $registrationFee, $activityFee, $discount, $totalBill, $scheme, $terminCount, $formManual, $homeVisit, $draftRow) {
 
                 $studentLevel = Level::where('nama_level', 'Student')->firstOrFail();
 
@@ -421,6 +462,11 @@ class ConvertController extends Controller
                     'join_date'            => now(),
                     'status'               => 'Active',
                 ]);
+
+                // Biaya aktivitas dibayar sekali seumur hidup: tandai siswa baru yang sudah ditagih
+                if ($activityFee > 0) {
+                    $student->forceFill(['activity_fee_paid_at' => now()->toDateString()])->save();
+                }
 
                 $classId = $draft['class_id'] ?? null;
 
@@ -464,7 +510,15 @@ class ConvertController extends Controller
                         : null,
                     // Skema bayar menentukan total tagihan (Lunas = price, Termin = installment_price x lama paket)
                     'payment_scheme'   => $scheme,
+                    // Jumlah termin (dipakai PaymentInstallmentService) dan tanggal manual untuk formulir
+                    'termin_count'     => $terminCount,
+                    'form_manual'      => $formManual ?: null,
                 ]);
+
+                // Alamat Home Visit (kolom class_enrollments.home_visit_address, lihat migrasi); tampil di invoice
+                if ($homeVisit && filled($draft['home_visit_address'] ?? null)) {
+                    $enrollment->forceFill(['home_visit_address' => trim($draft['home_visit_address'])])->save();
+                }
 
                 // Sinkronkan ke student_learning_requests jika siswa private mengisi requested_material
                 if ($isPrivate && filled($enrollment->requested_material)) {
@@ -513,14 +567,18 @@ class ConvertController extends Controller
                 $amountPaid = (float) $validated['amount_paid'];
 
                 // Service menghitung remaining_bill, status Paid/Partial, dan nomor invoice
-                $this->payments->recordPayment(
+                $dpPayment = $this->payments->recordPayment(
                     $enrollment->load(['programPackage.program', 'privatePackage']),
                     round($amountPaid, 2) >= round($totalBill, 2) ? 'Lunas' : 'DP',
                     $amountPaid,
                     $validated['payment_method'],
                     $validated['payment_date'],
                     $proofPath, // disimpan ke kolom payment_proof_path
+                    $draftRow?->invoice_number, // nomor invoice tagihan yang sudah terbit (kalau ada)
                 );
+
+                // Home Visit TIDAK lagi dicatat sebagai transaksi terpisah. Pertemuan yang sudah tertutup
+                // pembayaran dihitung dari total uang masuk (PaymentInstallmentService::homeVisitStatus).
 
                 return $enrollment;
             });
@@ -540,10 +598,109 @@ class ConvertController extends Controller
         }
 
         session()->forget(self::SESSION_KEY . $candidateStudent->id);
+        $draftRow?->delete();
 
         return redirect()
             ->route('admin.calon-siswa.convert.step3', $enrollment)
             ->with('success', $message);
+    }
+
+    /* =====================================================================
+     |  STEP 2: simpan tagihan (skema, diskon, jatuh tempo) dan terbitkan invoice tagihan.
+     |  Belum ada siswa/enrollment/pembayaran: semuanya disimpan di draf (tabel convert_drafts).
+     * ===================================================================== */
+    public function savePlan(Request $request, CandidateStudent $candidateStudent)
+    {
+        abort_if($candidateStudent->student()->exists(), 404, 'Calon siswa ini sudah menjadi siswa.');
+
+        $selection = $this->selectionDraft($candidateStudent);
+
+        if (! $selection) {
+            return redirect()
+                ->route('admin.calon-siswa.convert', $candidateStudent)
+                ->with('error', 'Lengkapi data diri dan program dulu.');
+        }
+
+        $validated = $request->validate([
+            'payment_scheme' => 'nullable|in:Lunas,Termin',
+            'discount'       => 'nullable|numeric|min:0',
+            'notes'          => 'nullable|string|max:1000',
+        ] + RegistrationFormService::manualRules('form_manual'));
+
+        [$isPrivate, $package] = $this->resolveSelection($selection, $candidateStudent);
+
+        $plan  = $this->resolvePlan($validated, $isPrivate, $package, $this->homeVisitFee($selection, $isPrivate, $package));
+        $issue = $request->boolean('issue');
+
+        // Invoice tagihan wajib punya jatuh tempo di setiap baris supaya bisa ditagihkan
+        if ($issue) {
+            $required = [];
+
+            if ($plan['registrationFee'] > 0) {
+                $required[] = 'dp_pendaftaran_tanggal';
+            }
+
+            if ($plan['activityFee'] > 0) {
+                $required[] = 'dp_aktivitas_tanggal';
+            }
+
+            // Home Visit (kelas private baru) ikut ditagihkan bersama pendaftaran dan aktivitas
+            if ($isPrivate && ! empty($selection['home_visit']) && empty($selection['join_class_id'])) {
+                $required[] = 'dp_home_visit_tanggal';
+            }
+
+            $required[] = 'termin1_lunas_tanggal';
+
+            if ($plan['scheme'] === 'Termin') {
+                for ($n = 2; $n <= $plan['terminCount']; $n++) {
+                    $required[] = "termin{$n}_tanggal";
+                }
+            }
+
+            $missing = array_filter($required, fn ($key) => empty($plan['formManual'][$key]));
+
+            if ($missing !== []) {
+                throw ValidationException::withMessages([
+                    'form_manual' => 'Isi semua tanggal jatuh tempo dulu sebelum menerbitkan invoice.',
+                ]);
+            }
+        }
+
+        $row = ConvertDraft::firstOrNew(['candidate_student_id' => $candidateStudent->id]);
+
+        $row->selection      = $selection;
+        $row->payment_scheme = $plan['scheme'];
+        $row->discount       = $plan['discount'];
+        $row->notes          = filled($validated['notes'] ?? null) ? trim($validated['notes']) : null;
+        $row->form_manual    = $plan['formManual'] ?: null;
+
+        if ($issue) {
+            $row->invoice_number    = $row->invoice_number ?: $this->newDraftInvoiceNumber();
+            $row->invoice_issued_at = $row->invoice_issued_at ?: now();
+        }
+
+        $row->save();
+
+        return redirect()
+            ->route('admin.calon-siswa.convert.step2', $candidateStudent)
+            ->with('success', $issue
+                ? 'Invoice tagihan ' . $row->invoice_number . ' sudah diterbitkan. Klik "Lihat Invoice" untuk membuka file-nya.'
+                : 'Tagihan tersimpan. Admin bisa melanjutkan nanti dan tetap bisa mengeditnya.');
+    }
+
+    /** PDF invoice tagihan (sebelum ada pembayaran), selalu mengikuti isi draf terbaru. */
+    public function invoice(CandidateStudent $candidateStudent)
+    {
+        abort_if($candidateStudent->student()->exists(), 404, 'Calon siswa ini sudah menjadi siswa, gunakan invoice dari pembayaran.');
+
+        $row = $this->draftRow($candidateStudent);
+
+        abort_unless($row && $row->invoice_issued_at, 404, 'Invoice tagihan belum diterbitkan.');
+
+        return response($this->invoices->generateForDraft($row, $candidateStudent), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $row->invoice_number . '.pdf"',
+        ]);
     }
 
     /* =====================================================================
@@ -594,6 +751,117 @@ class ConvertController extends Controller
     /* =====================================================================
      |  Helper
      * ===================================================================== */
+
+    private function draftRow(CandidateStudent $candidateStudent): ?ConvertDraft
+    {
+        return ConvertDraft::where('candidate_student_id', $candidateStudent->id)->first();
+    }
+
+    /**
+     * Pilihan step 1: dari session, atau dari database kalau sesi sudah habis
+     * (admin keluar lalu kembali ke step 2 di lain waktu).
+     */
+    private function selectionDraft(CandidateStudent $candidateStudent): ?array
+    {
+        $key = self::SESSION_KEY . $candidateStudent->id;
+
+        $selection = session($key);
+
+        if ($selection) {
+            return $selection;
+        }
+
+        $selection = $this->draftRow($candidateStudent)?->selection;
+
+        if ($selection) {
+            session([$key => $selection]);
+
+            return $selection;
+        }
+
+        return null;
+    }
+
+    private function newDraftInvoiceNumber(): string
+    {
+        do {
+            $number = $this->payments->generateInvoiceNumber();
+        } while (ConvertDraft::where('invoice_number', $number)->exists());
+
+        return $number;
+    }
+
+    /**
+     * Skema, diskon, total tagihan, jumlah termin, dan tanggal jatuh tempo untuk satu draf.
+     * Dipakai simpan tagihan dan submit DP supaya aturannya selalu sama.
+     *
+     * @return array{scheme:string, registrationFee:float, activityFee:float, discount:float, totalBill:float, terminCount:int, formManual:array}
+     */
+    private function resolvePlan(array $validated, bool $isPrivate, $package, float $homeVisitFee = 0.0): array
+    {
+        $canInstallment = $this->payments->allowsInstallment($isPrivate, $package);
+
+        // Termin hanya berlaku kalau paket boleh dicicil DAN punya jumlah termin.
+        // Selain itu otomatis Lunas (private, HSK 4 ke atas, dll).
+        $scheme = ($canInstallment
+            && ! $isPrivate
+            && $package->supportsInstallment()
+            && ($validated['payment_scheme'] ?? 'Lunas') === 'Termin')
+            ? 'Termin'
+            : 'Lunas';
+
+        $registrationFee = (float) Setting::get('registration_fee', 0);
+        $activityFee     = (float) Setting::get('activity_fee', 0);
+        $discount        = round((float) ($validated['discount'] ?? 0), 2);
+        $lesTotal        = $scheme === 'Termin'
+            ? $package->totalFor('Termin')
+            : (float) $this->payments->packageTotalFor($package, $isPrivate);
+        $baseTotal       = $lesTotal + $registrationFee + $activityFee + $homeVisitFee;
+
+        if ($discount >= $baseTotal) {
+            throw ValidationException::withMessages([
+                'discount' => 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
+            ]);
+        }
+
+        // Jumlah termin dikunci mengikuti paket (diatur di halaman Program & Level), bukan input admin.
+        $terminCount = $scheme === 'Termin'
+            ? min(
+                max((int) ($package->installmentTermCount() ?? 3), PaymentInstallmentService::TERMIN_MIN),
+                PaymentInstallmentService::TERMIN_MAX
+            )
+            : 3;
+
+        // Tanggal jatuh tempo; kosong = otomatis. Tanggal termin di atas jumlah termin dibuang
+        // (skema Lunas hanya menyisakan kolom pertama).
+        $formManual = RegistrationFormService::cleanManual(
+            $validated['form_manual'] ?? [],
+            $scheme === 'Termin' ? $terminCount : 1,
+        );
+
+        return [
+            'scheme'          => $scheme,
+            'registrationFee' => $registrationFee,
+            'activityFee'     => $activityFee,
+            'discount'        => $discount,
+            'totalBill'       => $baseTotal - $discount,
+            'terminCount'     => $terminCount,
+            'formManual'      => $formManual,
+        ];
+    }
+
+    /**
+     * Biaya Home Visit kelas private baru: jumlah pertemuan paket x tarif per pertemuan (0 kalau bukan Home Visit
+     * atau siswa hanya bergabung ke kelas private yang sudah ada).
+     */
+    private function homeVisitFee(array $selection, bool $isPrivate, $package): float
+    {
+        if (! $isPrivate || empty($selection['home_visit']) || ! empty($selection['join_class_id'])) {
+            return 0.0;
+        }
+
+        return (float) ((int) ($package->total_meetings ?? 0) * ExtraFeeService::FEE_HOME_VISIT);
+    }
 
     /**
      * Validasi pilihan paket/level/kelas. Dipakai di step 1 dan step 2.
@@ -664,7 +932,11 @@ class ConvertController extends Controller
         ])->save();
 
         $this->classes->createSchedules($kelas, $data['schedules'], $data['start_date']);
-        $this->sessions->generateForNewClass($kelas->refresh(), (int) $privatePackage->total_meetings);
+        $this->sessions->generateForNewClass(
+            $kelas->refresh(),
+            (int) $privatePackage->total_meetings,
+            ! empty($data['home_visit'])
+        );
 
         return $kelas;
     }

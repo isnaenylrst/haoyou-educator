@@ -70,6 +70,50 @@
         </div>
     </div>
 
+    {{-- ========================= BIAYA PENDAFTARAN & AKTIVITAS ========================= --}}
+    <div class="card" style="margin-bottom:24px;">
+        <form action="{{ route('admin.program-level.biaya.update') }}" method="POST" style="padding:18px 20px;">
+            @csrf
+            @method('PUT')
+
+            <div class="form-section-title" style="margin-bottom:6px;">
+                <i class="fa-solid fa-coins"></i> Biaya Pendaftaran &amp; Aktivitas
+            </div>
+            <p style="font-size:13px;color:#6b7280;margin:0 0 14px;">
+                Nominal ini otomatis dipakai saat calon siswa dikonversi atau siswa lanjut program.
+                Perubahan hanya berlaku untuk pendaftaran berikutnya; enrollment yang sudah ada tidak berubah.
+            </p>
+
+            <div class="form-grid">
+                <div class="form-field">
+                    <label for="registration_fee">Biaya Pendaftaran (Rp) *</label>
+                    <input type="number" id="registration_fee" name="registration_fee"
+                           min="0" step="1000" required
+                           value="{{ old('registration_fee', $fees['registration_fee']) }}">
+                    @error('registration_fee')
+                        <div style="color:#b91c1c;font-size:12px;margin-top:4px;">{{ $message }}</div>
+                    @enderror
+                </div>
+
+                <div class="form-field">
+                    <label for="activity_fee">Biaya Aktivitas (Rp) *</label>
+                    <input type="number" id="activity_fee" name="activity_fee"
+                           min="0" step="1000" required
+                           value="{{ old('activity_fee', $fees['activity_fee']) }}">
+                    @error('activity_fee')
+                        <div style="color:#b91c1c;font-size:12px;margin-top:4px;">{{ $message }}</div>
+                    @enderror
+                </div>
+            </div>
+
+            <div style="margin-top:14px;">
+                <button type="submit" class="btn btn-primary">
+                    <i class="fa-solid fa-floppy-disk"></i> Simpan Biaya
+                </button>
+            </div>
+        </form>
+    </div>
+
     {{-- ========================= TAB: REGULER / PRIVATE ========================= --}}
     <div class="pkg-tabs" role="tablist">
         <button type="button" class="pkg-tab active" data-tab="reguler" onclick="switchPackageTab('reguler')">
@@ -129,13 +173,14 @@
                             </td>
                             <td style="text-align: center; vertical-align: middle;">
                                 <div class="cell-stack-main">{{ $package->duration_minutes }} menit</div>
-                                <div class="cell-stack-sub">{{ $package->total_meetings }}x pertemuan</div>
+                                <div class="cell-stack-sub">{{ $package->total_meetings }}x pertemuan @if ($package->duration_months) &middot; {{ $package->duration_months }} bulan @endif</div>
                             </td>
                             <td style="text-align: center; vertical-align: middle;">{{ $package->min_students }}–{{ $package->max_students }} siswa</td>
                             <td>Rp{{ number_format($package->price, 0, ',', '.') }}</td>
                             <td style="text-align: center; vertical-align: middle;">
-                                @if ($package->installment_price)
-                                    Rp{{ number_format($package->installment_price, 0, ',', '.') }}
+                                @if ($package->supportsInstallment())
+                                    <div class="cell-stack-main">Rp{{ number_format($package->installmentAmount(), 0, ',', '.') }}</div>
+                                    <div class="cell-stack-sub">{{ $package->installmentTermCount() }}x termin &middot; tiap {{ $package->installmentIntervalMonths() }} bulan</div>
                                 @else
                                     -
                                 @endif
@@ -211,7 +256,10 @@
                                 {{ $pkg->package_name }}
                             </td>
                             <td style="text-align: center; vertical-align: middle;">
-                                {{ $pkg->duration_minutes }} menit
+                                <div class="cell-stack-main">{{ $pkg->duration_minutes }} menit</div>
+                                @if ($pkg->duration_months)
+                                    <div class="cell-stack-sub">{{ $pkg->duration_months }} bulan</div>
+                                @endif
                             </td>
                             <td style="text-align: center; vertical-align: middle;">
                                 {{ $pkg->total_meetings }}x
@@ -328,8 +376,17 @@
                                 <input type="number" name="price" min="0" step="1000" required>
                             </div>
                             <div class="form-field">
-                                <label>Harga Termin/bulan (Rp)</label>
+                                <label>Harga Termin (Rp)</label>
                                 <input type="number" name="installment_price" min="0" step="1000">
+                            </div>
+                            <div class="form-field">
+                                <label>Durasi Kelas (bulan) *</label>
+                                <input type="number" name="duration_months" min="1" max="60" required>
+                            </div>
+                            <div class="form-field">
+                                <label>Jumlah Termin</label>
+                                <input type="number" name="installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
+                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
@@ -420,8 +477,17 @@
                                 <input type="number" name="price" id="edit_price" min="0" step="1000" required>
                             </div>
                             <div class="form-field">
-                                <label>Harga Termin/bulan (Rp)</label>
+                                <label>Harga Termin (Rp)</label>
                                 <input type="number" name="installment_price" id="edit_installment_price" min="0" step="1000">
+                            </div>
+                            <div class="form-field">
+                                <label>Durasi Kelas (bulan) *</label>
+                                <input type="number" name="duration_months" id="edit_duration_months" min="1" max="60" required>
+                            </div>
+                            <div class="form-field">
+                                <label>Jumlah Termin</label>
+                                <input type="number" name="installment_count" id="edit_installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
+                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
@@ -484,6 +550,10 @@
                                 <input type="number" name="price" min="0" step="1000" required>
                             </div>
                             <div class="form-field">
+                                <label>Durasi Kelas (bulan) *</label>
+                                <input type="number" name="duration_months" min="1" max="60" required>
+                            </div>
+                            <div class="form-field">
                                 <label class="form-checkbox">
                                     <input type="checkbox" name="is_active" value="1" checked>
                                     Paket aktif
@@ -542,6 +612,10 @@
                             <div class="form-field">
                                 <label>Harga (Rp) *</label>
                                 <input type="number" name="price" id="edit_priv_price" min="0" step="1000" required>
+                            </div>
+                            <div class="form-field">
+                                <label>Durasi Kelas (bulan) *</label>
+                                <input type="number" name="duration_months" id="edit_priv_duration_months" min="1" max="60" required>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
@@ -684,11 +758,13 @@
             .then(data => {
                 document.getElementById('edit_package_name').value = data.package_name ?? '';
                 document.getElementById('edit_duration_minutes').value = data.duration_minutes ?? '';
+                document.getElementById('edit_duration_months').value = data.duration_months ?? '';
                 document.getElementById('edit_total_meetings').value = data.total_meetings ?? '';
                 document.getElementById('edit_min_students').value = data.min_students ?? '';
                 document.getElementById('edit_max_students').value = data.max_students ?? '';
                 document.getElementById('edit_price').value = data.price ?? '';
                 document.getElementById('edit_installment_price').value = data.installment_price ?? '';
+                document.getElementById('edit_installment_count').value = data.installment_count ?? '';
                 document.getElementById('edit_is_active').checked = !!data.is_active;
                 document.getElementById('edit_program_id').value = data.program_id ?? '';
 
@@ -723,6 +799,7 @@
             .then(data => {
                 document.getElementById('edit_priv_package_name').value = data.package_name ?? '';
                 document.getElementById('edit_priv_duration_minutes').value = data.duration_minutes ?? '';
+                document.getElementById('edit_priv_duration_months').value = data.duration_months ?? '';
                 document.getElementById('edit_priv_total_meetings').value = data.total_meetings ?? '';
                 document.getElementById('edit_priv_min_students').value = data.min_students ?? '';
                 document.getElementById('edit_priv_max_students').value = data.max_students ?? '';

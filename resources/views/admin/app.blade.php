@@ -184,10 +184,10 @@
                     <span class="label">SOP Admin</span>
                 </a>
 
-                {{-- <a href="{{ route('admin.pengaturan.index') }}" class="nav-item {{ request()->routeIs('admin.pengaturan.*', 'admin.template-dokumen.*') ? 'active' : '' }}">
-                    <i class="fa-solid fa-gear nav-icon" title="Pengaturan"></i>
-                    <span class="label">Pengaturan</span>
-                </a> --}}
+                <a href="{{ route('admin.follow-up-template.index') }}" class="nav-item {{ request()->routeIs('admin.follow-up-template.*') ? 'active' : '' }}">
+                    <i class="fa-solid fa-message nav-icon" title="Template Follow Up"></i>
+                    <span class="label">Template Follow Up</span>
+                </a>
             </div>
 
         </nav>

@@ -35,8 +35,17 @@ class JadwalController extends Controller
         'Beijing', 'Basement', 'Atas', 'Kaca', 'Online',
     ];
 
-    /** Kolom untuk pertemuan yang ruangannya kosong (mis. Home Visit). */
+    /** Kolom untuk pertemuan yang ruangannya kosong dan bukan Studio/Home Visit/Online. */
     private const OTHER_ROOM = 'Lainnya';
+
+    /** Kolom khusus: pertemuan Home Visit (rumah siswa, tanpa ruangan). */
+    private const HOME_VISIT_ROOM = 'Home Visit';
+
+    /** Kolom khusus: pertemuan Studio yang ruangannya belum diisi (kelas private dari convert). */
+    private const NO_ROOM = 'Belum ada ruangan';
+
+    /** Kolom khusus, hanya tampil kalau ada isinya. */
+    private const SPECIAL_COLUMNS = [self::NO_ROOM, self::OTHER_ROOM, self::HOME_VISIT_ROOM];
 
     private const SLOT_MINUTES = 30;
 
@@ -125,6 +134,12 @@ class JadwalController extends Controller
                     ->with([
                         'programPackage.program',
                         'privatePackage',
+                        // Alamat Home Visit per siswa (hanya yang punya alamat) untuk detail jadwal
+                        'enrollments' => fn ($e) => $e
+                            ->whereNotNull('home_visit_address')
+                            ->where('home_visit_address', '<>', '')
+                            ->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)
+                            ->with('student:id,name'),
                     ])
                     ->withCount([
                         'enrollments as students_count' => fn ($e) =>
@@ -200,6 +215,12 @@ class JadwalController extends Controller
                     ->with([
                         'programPackage.program',
                         'privatePackage',
+                        // Alamat Home Visit per siswa (hanya yang punya alamat) untuk detail jadwal
+                        'enrollments' => fn ($e) => $e
+                            ->whereNotNull('home_visit_address')
+                            ->where('home_visit_address', '<>', '')
+                            ->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)
+                            ->with('student:id,name'),
                     ])
                     ->withCount([
                         'enrollments as students_count' => fn ($e) =>
@@ -500,6 +521,9 @@ class JadwalController extends Controller
                 'room_value' => $schedule->room,
                 'location_type' => null,
                 'delivery_mode' => $kelas->delivery_mode,
+                'home_visit_addresses' => $kelas->delivery_mode === 'Home Visit'
+                    ? $this->homeVisitAddresses($kelas)
+                    : [],
                 'students_count' => $kelas->students_count,
                 'class_id' => $kelas->id,
                 'category' => $this->categoryOf($kelas->class_name, $kind),
@@ -719,6 +743,9 @@ class JadwalController extends Controller
                 'room_value' => $s->room,
                 'location_type' => $s->location_type,
                 'delivery_mode' => $kelas?->delivery_mode,
+                'home_visit_addresses' => $s->location_type === 'Home Visit'
+                    ? $this->homeVisitAddresses($kelas, $s)
+                    : [],
                 'students_count' => $kelas?->students_count,
                 'class_id' => $s->class_id,
                 'category' => $this->categoryOf($kelas?->class_name, $kind),
@@ -922,8 +949,9 @@ class JadwalController extends Controller
         /*
          * Kolom ruangan = ruangan bawaan + ruangan yang diketik admin saat
          * membuat/mengedit kelas (class_schedules.room) + ruangan sesi minggu
-         * ini. Hanya pertemuan tanpa ruangan (mis. Home Visit) yang masuk
-         * ke kolom "Lainnya".
+         * ini. Pertemuan tanpa ruangan masuk kolom khusus: "Home Visit" untuk
+         * pertemuan di rumah siswa, "Belum ada ruangan" untuk Studio yang
+         * ruangannya belum diisi, dan "Lainnya" untuk sisanya.
          */
         $knownRooms = $this->knownRooms($allItems->pluck('room_value'));
 
@@ -933,12 +961,35 @@ class JadwalController extends Controller
             $roomIndex[$this->normalizeRoom($knownRoom)] = $knownRoom;
         }
 
-        $roomKeyOf = fn (array $item) => $roomIndex[
-            $this->normalizeRoom($item['room_value'] ?? null)
-        ] ?? self::OTHER_ROOM;
+        $roomKeyOf = function (array $item) use ($roomIndex) {
+            $location = $item['location_type'] ?? null;
+
+            // Home Visit tidak punya ruangan: kolom sendiri
+            if ($location === 'Home Visit') {
+                return self::HOME_VISIT_ROOM;
+            }
+
+            $known = $roomIndex[$this->normalizeRoom($item['room_value'] ?? null)] ?? null;
+
+            if ($known) {
+                return $known;
+            }
+
+            if ($location === 'Online') {
+                return $roomIndex['online'] ?? 'Online';
+            }
+
+            return $location === 'Studio' ? self::NO_ROOM : self::OTHER_ROOM;
+        };
 
         $usedRooms = $allItems->map($roomKeyOf)->unique();
-        $hasBlankRoom = $usedRooms->contains(self::OTHER_ROOM);
+
+        // Kolom khusus hanya muncul kalau minggu ini ada pertemuan di dalamnya
+        // (kecuali Home Visit, lihat di bawah)
+        $usedSpecial = array_values(array_filter(
+            self::SPECIAL_COLUMNS,
+            fn ($column) => $usedRooms->contains($column)
+        ));
 
         if ($roomFilter) {
             $roomColumns = [
@@ -950,13 +1001,12 @@ class JadwalController extends Controller
                 fn ($room) => $usedRooms->contains($room)
             ));
 
-            if ($hasBlankRoom) {
-                $roomColumns[] = self::OTHER_ROOM;
-            }
+            $roomColumns = [...$roomColumns, ...$usedSpecial];
         } else {
-            $roomColumns = $hasBlankRoom
-                ? [...$knownRooms, self::OTHER_ROOM]
-                : $knownRooms;
+            // Kolom Home Visit selalu tampil di tampilan umum, walau minggu ini belum ada pertemuannya
+            $specialColumns = array_values(array_unique([...$usedSpecial, self::HOME_VISIT_ROOM]));
+
+            $roomColumns = [...$knownRooms, ...$specialColumns];
         }
 
         $roomColumns = $this->orderRoomColumns($roomColumns ?: [self::OTHER_ROOM]);
@@ -968,7 +1018,7 @@ class JadwalController extends Controller
                 $used = collect($byDay[$i] ?? [])->map($roomKeyOf)->unique();
 
                 $cols = $this->orderRoomColumns(array_values(array_filter(
-                    [...$knownRooms, self::OTHER_ROOM],
+                    [...$knownRooms, ...self::SPECIAL_COLUMNS],
                     fn ($room) => $used->contains($room)
                 )));
 
@@ -1220,15 +1270,41 @@ class JadwalController extends Controller
         return $this->orderRoomColumns(array_values($rooms + $extra));
     }
 
-    /** Urutan kolom: ruangan biasa, lalu "Lainnya", dan "Online" selalu paling kanan. */
+    /** Alamat Home Visit per siswa untuk detail jadwal (bukan ruangan). */
+    private function homeVisitAddresses(?ClassModel $kelas, ?ClassSession $session = null): array
+    {
+        $own = $session?->enrollment;
+
+        if ($own && filled($own->home_visit_address)) {
+            return [['student' => $own->student?->name, 'address' => trim($own->home_visit_address)]];
+        }
+
+        if (! $kelas) {
+            return [];
+        }
+
+        return $kelas->enrollments
+            ->filter(fn ($e) => filled($e->home_visit_address))
+            ->map(fn ($e) => ['student' => $e->student?->name, 'address' => trim($e->home_visit_address)])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Urutan kolom: ruangan biasa, "Belum ada ruangan", "Lainnya", "Online",
+     * dan "Home Visit" paling kanan.
+     */
     private function orderRoomColumns(array $columns): array
     {
         $isOnline = fn ($room) => $this->normalizeRoom($room) === 'online';
+        $isSpecial = fn ($room) => in_array($room, self::SPECIAL_COLUMNS, true);
 
         return array_values([
-            ...array_filter($columns, fn ($r) => ! $isOnline($r) && $r !== self::OTHER_ROOM),
+            ...array_filter($columns, fn ($r) => ! $isOnline($r) && ! $isSpecial($r)),
+            ...array_filter($columns, fn ($r) => $r === self::NO_ROOM),
             ...array_filter($columns, fn ($r) => $r === self::OTHER_ROOM),
             ...array_filter($columns, $isOnline),
+            ...array_filter($columns, fn ($r) => $r === self::HOME_VISIT_ROOM),
         ]);
     }
 
