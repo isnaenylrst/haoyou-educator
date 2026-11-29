@@ -104,7 +104,7 @@
 @section('content')
 @php
     $icons = [
-        'siswa' => 'fa-user-graduate', 'kelas' => 'fa-chalkboard-user', 'jurnal' => 'fa-book-open',
+        'calon' => 'fa-user-plus', 'siswa' => 'fa-user-graduate', 'kelas' => 'fa-chalkboard-user', 'jurnal' => 'fa-book-open',
         'pembayaran' => 'fa-money-bill-wave', 'progress' => 'fa-file-lines',
         'pengajuan' => 'fa-receipt', 'sop' => 'fa-clipboard-list',
     ];
