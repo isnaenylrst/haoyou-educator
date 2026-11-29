@@ -3819,3 +3819,235 @@ input[type="date"].select-chip::-webkit-datetime-edit-fields-wrapper { font-fami
     box-shadow: inset 3px 0 0 #dc2626;
 }
 .note-cell.has-note:hover { background: #fecaca; }
+
+/* =====================================================
+   RESPONSIVE TAMBAHAN
+   Ditambahkan di akhir file supaya mengalahkan aturan di atasnya.
+   Breakpoint mengikuti layout.css (900 / 640).
+===================================================== */
+
+/* ---------- grid auto-fill: kolom minimum tidak boleh melebihi lebar layar ---------- */
+.x-training-grid    { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.x-summary-list     { grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+.offer-grid         { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+.offer-teacher-list { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); }
+.offer-list         { grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); }
+
+/* ---------- tab & pagination boleh turun baris ---------- */
+.x-tabs,
+.pkg-tabs,
+.ms-tabs {
+    flex-wrap: wrap;
+}
+
+.x-tabs  { gap: 4px 20px; }
+.pkg-tabs { gap: 0 4px; }
+
+.pagination-list {
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.conflict-banner,
+.class-filter-banner {
+    flex-wrap: wrap;
+}
+
+/* ---------- modal: pakai tinggi layar dinamis di HP ---------- */
+@supports (height: 100dvh) {
+    .modal,
+    .sd-modal {
+        max-height: 90dvh;
+    }
+}
+
+/* ---------- laptop kecil ---------- */
+@media (max-width: 1100px) {
+    .stat-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+/* ---------- tablet portrait ---------- */
+@media (max-width: 768px) {
+    /* .card { overflow: hidden } memotong tabel yang lebih lebar dari layar.
+       Tabel dijadikan area scroll sendiri; footer/pagination tetap diam. */
+    .card > table {
+        display: block;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+}
+
+/* ---------- HP ---------- */
+@media (max-width: 640px) {
+
+    /* Header halaman (dipakai banyak halaman lewat index.css) */
+    .dashboard-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 12px;
+    }
+
+    .dashboard-header h1 {
+        font-size: 20px;
+    }
+
+    .dashboard-header-actions {
+        flex-wrap: wrap;
+    }
+
+    .dashboard-header-actions .btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+
+    .kelas-page-heading {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .kelas-page-heading h1 {
+        font-size: 22px;
+    }
+
+    /* Toolbar filter */
+    .toolbar {
+        padding: 10px;
+    }
+
+    .toolbar-search {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .toolbar > .select-chip {
+        flex: 1 1 140px;
+        min-width: 0;
+    }
+
+    .date-range {
+        flex-wrap: wrap;
+        width: 100%;
+    }
+
+    .date-range input.flatpickr-input,
+    .date-range input.date-range-input {
+        min-width: 0;
+        flex: 1 1 140px;
+    }
+
+    /* Kartu */
+    .rp-card,
+    .sd-card,
+    .card-padded,
+    .convert-layout .card {
+        padding: 16px;
+    }
+
+    .struktur-summary-card {
+        flex-wrap: wrap;
+        padding: 16px;
+    }
+
+    .program-section-head {
+        flex-wrap: wrap;
+    }
+
+    .pay-summary {
+        grid-template-columns: 1fr;
+    }
+
+    .x-date-title {
+        min-width: 0;
+        flex: 1 1 100%;
+    }
+
+    /* Modal */
+    .modal-overlay,
+    .sd-modal-overlay {
+        padding: 12px;
+    }
+
+    .modal-head,
+    .sd-modal-head,
+    .modal-body,
+    .sd-modal-body {
+        padding: 16px;
+    }
+
+    .modal-lg .modal-body {
+        min-height: 0;
+    }
+
+    .modal-foot {
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 14px 16px;
+    }
+
+    .modal-foot-actions,
+    .modal-foot-right {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    /* Form */
+    .schedule-row {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .schedule-row .schedule-remove {
+        justify-self: end;
+    }
+
+    .package-type-toggle,
+    .form-radio-group {
+        flex-wrap: wrap;
+    }
+
+    .form-footer,
+    .rp-actions,
+    .sd-actions {
+        flex-wrap: wrap;
+    }
+
+    .form-footer .btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+
+    /* iOS Safari otomatis zoom kalau font input < 16px */
+    .form-field input,
+    .form-field select,
+    .form-field textarea,
+    .toolbar-search input,
+    .select-chip {
+        font-size: 16px;
+    }
+}
+
+/* ---------- HP kecil ---------- */
+@media (max-width: 560px) {
+    .stat-row {
+        grid-template-columns: 1fr;
+    }
+
+    .stat-value {
+        font-size: 24px;
+        overflow-wrap: anywhere;
+    }
+}
+
+/* ---------- layar sentuh: target tap lebih besar ---------- */
+@media (pointer: coarse) {
+    .icon-btn {
+        width: 36px;
+        height: 36px;
+    }
+
+    .page-btn {
+        min-width: 36px;
+        height: 36px;
+    }
+}

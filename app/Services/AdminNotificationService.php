@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\CandidateStudent;
 use App\Models\ClassEnrollment;
 use App\Models\ClassModel;
 use App\Models\ClassSession;
@@ -21,12 +22,19 @@ use Illuminate\Support\Facades\Route;
  * Semua notifikasi dihitung dari kondisi data saat ini, sama seperti
  * TeacherNotificationService. Notifikasi hilang sendiri begitu kondisinya
  * terpenuhi (jurnal terisi, pembayaran dilakukan, status follow up diisi, dst).
+ *
+ * ATURAN PRIORITAS
+ *  3 Mendesak       : berhubungan langsung dengan siswa lanjut / uang masuk, atau sudah lewat batas waktu.
+ *                     Kalau tidak ditindak, siswa atau pembayaran bisa hilang.
+ *  2 Perlu tindakan : ada tenggat dekat yang harus dikerjakan admin hari ini / besok.
+ *  1 Info           : tidak ada tindakan wajib (ucapan, pengumuman).
  */
 class AdminNotificationService
 {
     public const CACHE_KEY = 'admin_notif_summary';
 
     public const SECTIONS = [
+        'calon'      => 'Calon Siswa',
         'siswa'      => 'Siswa',
         'kelas'      => 'Kelas',
         'jurnal'     => 'Jurnal Mengajar',
@@ -38,6 +46,7 @@ class AdminNotificationService
 
     /** Tujuan klik default per section (halaman daftar). Notifikasi tertentu mengarah lebih spesifik, lihat to(). */
     public const ROUTES = [
+        'calon'      => 'admin.calon-siswa.index',
         'siswa'      => 'admin.siswa',
         'kelas'      => 'admin.kelas',
         'jurnal'     => 'admin.jurnal-mengajar',
@@ -54,13 +63,26 @@ class AdminNotificationService
     public const FOLLOW_UP_UNDECIDED       = ['Sudah Dihubungi', 'Pikir-pikir'];   // siswa belum memutuskan (selain belum pernah dihubungi)
     public const FOLLOW_UP_CONTINUE        = ['Tertarik Lanjut', 'Akan Bayar'];    // siswa memilih lanjut
     public const SUBMISSION_ESCALATE_DAYS  = 3;    // pengajuan menunggu verifikasi lebih dari ini = mendesak
+    public const PAYMENT_REMIND_DAYS_BEFORE = 2;   // penagihan mulai H-2 jatuh tempo
+    public const LEAVE_END_REMIND_DAYS     = 7;     // masa cuti siswa berakhir: ingatkan mulai H-7
+    public const CLASS_ENDED_FOLLOW_UP_DAYS = 7;   // follow up setelah kelas selesai tampil H+1 s/d H+7
+    // Jadwal follow up calon siswa: ['d', n] = H+n hari, ['m', n] = H+n bulan.
+    // Dihitung dari tanggal daftar (belum konsultasi) atau tanggal konsultasi (sudah konsultasi).
+    public const CANDIDATE_BEFORE_CONSULT  = [['d', 1], ['d', 7], ['m', 1]];
+    public const CANDIDATE_AFTER_CONSULT   = [['d', 1], ['d', 3], ['d', 7], ['m', 1]];
+    public const CANDIDATE_HOT             = [['m', 1]];   // lead Hot: hanya H+1 bulan, ditambah notifikasi kelas buka
+    public const CANDIDATE_LOOKBACK_DAYS   = 14;           // tahap yang terlewat lebih dari ini dianggap basi
     public const SOP_VISIBLE_DAYS          = 7;    // tanpa tabel tidak ada status "sudah dibaca", jadi SOP tampil N hari
     public const INCLUDE_MID_CYCLE_REPORTS = true; // false = hanya progress report di akhir kelas
 
     private const BUILDERS = [
+        'candidateFollowUps',
+        'hotClassOpening',
         'birthdays',
         'followUps',
         'needDirectClass',
+        'classEndedFollowUps',
+        'leaveEndingFollowUps',
         'classesEnding',
         'missingJournals',
         'payments',
@@ -69,9 +91,16 @@ class AdminNotificationService
         'newSops',
     ];
 
+    /** Cache per-request untuk pendingClassEndFollowUps() (dipakai dua builder). */
+    private ?Collection $classEndMemo = null;
+    private ?Collection $leaveEndMemo = null;
+
     /** Semua notifikasi, urut: paling mendesak dulu, lalu terbaru. */
     public function all(): Collection
     {
+        $this->classEndMemo = null;
+        $this->leaveEndMemo = null;
+
         return collect(self::BUILDERS)
             // satu section error tidak boleh mematikan seluruh halaman/bell
             ->flatMap(fn ($method) => rescue(fn () => $this->{$method}(), collect()))
@@ -95,6 +124,114 @@ class AdminNotificationService
                 ->map(fn ($n) => ['date' => $n['date']->toIso8601String()] + $n)
                 ->values()->all(),
         ];
+    }
+
+    /* ======================================================================
+     |  CALON SISWA
+     * ====================================================================== */
+
+    /**
+     * Follow up calon siswa (yang belum jadi siswa) mengikuti jadwal tahap:
+     *  - belum konsultasi : H+1, H+7, H+1 bulan sejak daftar
+     *  - sudah konsultasi : H+1, H+3, H+7, H+1 bulan sejak tanggal konsultasi
+     *  - lead Hot         : H+1 bulan (+ notifikasi kelas buka, lihat hotClassOpening)
+     * Yang tampil adalah tahap terakhir yang sudah tercapai. Hilang saat admin mencatat follow up
+     * pada atau setelah tanggal tahap itu, dan otomatis hilang CANDIDATE_LOOKBACK_DAYS hari setelah tahap lewat.
+     */
+    protected function candidateFollowUps(): Collection
+    {
+        $cut = today()->subMonth()->subDays(self::CANDIDATE_LOOKBACK_DAYS + 1);
+
+        return CandidateStudent::query()
+            ->with('latestFollowUp')
+            ->whereDoesntHave('student')
+            ->where(fn ($q) => $q->where('created_at', '>=', $cut)->orWhere('consultation_date', '>=', $cut))
+            ->get()
+            ->map(function ($c) {
+                $consulted = $c->consultation_status === 'Completed' && $c->consultation_date;
+                $anchor    = ($consulted ? $c->consultation_date : $c->created_at)?->copy()->startOfDay();
+
+                if (! $anchor) {
+                    return null;
+                }
+
+                $steps = $c->lead_status === 'Hot'
+                    ? self::CANDIDATE_HOT
+                    : ($consulted ? self::CANDIDATE_AFTER_CONSULT : self::CANDIDATE_BEFORE_CONSULT);
+
+                $reached = collect($steps)
+                    ->map(fn ($m) => ['label' => $this->milestoneLabel($m), 'date' => $this->milestoneDate($anchor, $m)])
+                    ->filter(fn ($x) => $x['date']->lte(today()))
+                    ->last();
+
+                if (! $reached || $reached['date']->lt(today()->subDays(self::CANDIDATE_LOOKBACK_DAYS))) {
+                    return null;
+                }
+
+                $last = $c->latestFollowUp?->followup_date ? Carbon::parse($c->latestFollowUp->followup_date)->startOfDay() : null;
+
+                if ($last && $last->gte($reached['date'])) {
+                    return null;   // sudah di-follow up untuk tahap ini
+                }
+
+                return $this->item(
+                    'calon',
+                    "Follow up calon siswa ({$reached['label']})",
+                    "{$c->name} — " . ($consulted ? 'sudah konsultasi' : 'belum konsultasi')
+                        . ", lead {$c->lead_status}. Follow up terakhir: "
+                        . ($last ? $last->translatedFormat('d M Y') : 'belum pernah') . '.',
+                    $c->lead_status === 'Hot' ? 3 : 2,
+                    $reached['date'],
+                    $this->to('admin.calon-siswa.edit', $c->id, 'calon')
+                );
+            })
+            ->filter()
+            ->values();
+    }
+
+    /**
+     * Ada kelas reguler berstatus Open (belum dibuka) yang programnya diminati calon siswa Hot:
+     * admin perlu menawarkan. Satu notifikasi per kelas. Hilang saat kelas dibuka (status bukan Open lagi) atau penuh.
+     */
+    protected function hotClassOpening(): Collection
+    {
+        $hot = CandidateStudent::query()
+            ->where('lead_status', 'Hot')
+            ->whereNotNull('program_id')
+            ->whereDoesntHave('student')
+            ->get(['id', 'name', 'program_id']);
+
+        if ($hot->isEmpty()) {
+            return collect();
+        }
+
+        return ClassModel::query()
+            ->with(['programPackage', 'level'])
+            ->where('status', 'Open')   // Open = kelas sudah dibuat tapi belum dibuka/dimulai
+            ->whereNull('private_package_id')
+            ->whereHas('programPackage', fn ($q) => $q->whereIn('program_id', $hot->pluck('program_id')->unique()))
+            ->get()
+            ->reject(fn ($c) => $c->isFull())
+            ->map(function ($c) use ($hot) {
+                $names = $hot->where('program_id', $c->programPackage?->program_id)->pluck('name')->values();
+
+                if ($names->isEmpty()) {
+                    return null;
+                }
+
+                $shown = $names->take(3)->implode(', ') . ($names->count() > 3 ? ' dan ' . ($names->count() - 3) . ' lainnya' : '');
+
+                return $this->item(
+                    'calon',
+                    'Kelas akan dibuka: tawarkan ke calon siswa Hot',
+                    $this->className($c) . " (sisa {$c->seatsLeft()} kursi). Calon Hot yang berminat: {$shown}.",
+                    3,
+                    $c->start_date ?? $c->created_at ?? now(),
+                    $this->link('kelas')
+                );
+            })
+            ->filter()
+            ->values();
     }
 
     /* ======================================================================
@@ -156,6 +293,13 @@ class AdminNotificationService
             ->orderByDesc('published_at')
             ->get()
             ->unique('student_id');
+
+        // siswa yang kelasnya baru selesai sudah punya notifikasi sendiri (lebih mendesak), jangan dobel
+        $covered = rescue(
+            fn () => $this->pendingClassEndFollowUps()->keys()->merge($this->pendingLeaveEnd()->keys()),
+            collect()
+        );
+        $reports = $reports->reject(fn ($r) => $covered->contains($r->student_id))->values();
 
         $latest = $this->latestFollowUpByStudent($reports->pluck('student_id')->unique()->values());
 
@@ -231,6 +375,192 @@ class AdminNotificationService
             ->values();
     }
 
+    /**
+     * Kelas selesai H+1: follow up lanjut program tiap siswa (mendesak).
+     * Tampil H+1 sampai H+7 sejak pertemuan terakhir. Hilang saat follow up terbaru siswa sudah memutuskan
+     * (Tertarik Lanjut / Akan Bayar / Tidak Lanjut; dua yang pertama lanjut ke "direct kelas"),
+     * atau saat siswa sudah punya enrollment baru. Sesudah H+7, notifikasi follow up dari progress report yang melanjutkan.
+     */
+    protected function classEndedFollowUps(): Collection
+    {
+        return $this->pendingClassEndFollowUps()
+            ->map(function ($x) {
+                $e    = $x['enrollment'];
+                $end  = $x['end'];
+                $days = abs($this->diffFromToday($end));
+                $when = $days === 1 ? 'kemarin' : "{$days} hari lalu";
+
+                return $this->item(
+                    'siswa',
+                    'Follow up lanjut program (kelas selesai)',
+                    "{$e->student?->name} — " . $this->className($e->class) . " selesai {$when}. "
+                        . 'Tanyakan kelanjutan program. Status follow up: ' . ($x['follow_up']?->status ?? 'Belum') . '.',
+                    3,
+                    $end->copy()->addDay(),
+                    $this->to('admin.siswa.detail', $e->student_id, 'siswa')
+                );
+            })
+            ->values();
+    }
+
+    /** @return Collection<int, array{enrollment: ClassEnrollment, end: Carbon, follow_up: ?EnrollmentFollowUp}> keyed by student_id */
+    protected function pendingClassEndFollowUps(): Collection
+    {
+        return $this->classEndMemo ??= $this->buildPendingClassEndFollowUps();
+    }
+
+    protected function buildPendingClassEndFollowUps(): Collection
+    {
+        // Kelas yang pertemuan terakhirnya (bukan batal) jatuh H+1 s/d H+7. Kelas yang sudah Closed tetap dihitung.
+        $ended = ClassSession::query()
+            ->where('kind', 'Regular')
+            ->where('status', '!=', 'Cancelled')
+            ->selectRaw('class_id, MAX(session_date) as last_date')
+            ->groupBy('class_id')
+            ->havingRaw('DATE(MAX(session_date)) BETWEEN ? AND ?', [
+                today()->subDays(self::CLASS_ENDED_FOLLOW_UP_DAYS)->toDateString(),
+                today()->subDay()->toDateString(),
+            ])
+            ->pluck('last_date', 'class_id');
+
+        if ($ended->isEmpty()) {
+            return collect();
+        }
+
+        $enrollments = ClassEnrollment::query()
+            ->with(['student', 'class.level', 'class.programPackage', 'class.privatePackage'])
+            ->whereIn('class_id', $ended->keys())
+            ->whereIn('status', ['Active', 'Completed'])
+            ->get()
+            ->sortByDesc('id')
+            ->unique('student_id')
+            ->values();
+
+        if ($enrollments->isEmpty()) {
+            return collect();
+        }
+
+        $studentIds = $enrollments->pluck('student_id')->unique()->values();
+        $latestFu   = $this->latestFollowUpByStudent($studentIds);
+
+        // enrollment aktif terbaru tiap siswa: kalau lebih baru dari yang ini, siswa sudah lanjut
+        $newest = ClassEnrollment::query()
+            ->whereIn('student_id', $studentIds)
+            ->whereIn('status', self::ACTIVE_ENROLLMENT)
+            ->selectRaw('student_id, MAX(id) as max_id')
+            ->groupBy('student_id')
+            ->pluck('max_id', 'student_id');
+
+        return $enrollments
+            ->filter(function ($e) use ($latestFu, $newest) {
+                if (! $e->student || ! $e->class) {
+                    return false;
+                }
+                if (($newest[$e->student_id] ?? 0) > $e->id) {
+                    return false;
+                }
+
+                $fu = $latestFu[$e->student_id] ?? null;
+
+                return ! $fu || in_array($fu->status, self::FOLLOW_UP_UNDECIDED, true);
+            })
+            ->mapWithKeys(fn ($e) => [$e->student_id => [
+                'enrollment' => $e,
+                'end'        => Carbon::parse($ended[$e->class_id])->startOfDay(),
+                'follow_up'  => $latestFu[$e->student_id] ?? null,
+            ]]);
+    }
+
+    /**
+     * Masa cuti siswa segera berakhir (mendesak): H-7 sebelum siswa berubah jadi Lulus/expired.
+     * Tanggalnya dari EnrollmentExpiryService::windows() (expired_start), sama dengan yang dipakai status siswa.
+     * Tampil H-7 sampai hari terakhir lanjut program. Hilang saat siswa sudah punya kelas berjalan/menunggu kelas,
+     * atau follow up terbarunya sudah memutuskan (Tertarik Lanjut / Akan Bayar masuk ke "direct kelas"; Tidak Lanjut selesai).
+     */
+    protected function leaveEndingFollowUps(): Collection
+    {
+        return $this->pendingLeaveEnd()
+            ->map(function ($x) {
+                $due = $x['expired_start'];
+                $d   = $this->diffFromToday($due);
+
+                return $this->item(
+                    'siswa',
+                    'Masa cuti segera berakhir',
+                    "{$x['student']->name}: masa cuti berakhir " . ($d === 1 ? 'besok' : "{$d} hari lagi")
+                        . ' (batas lanjut program ' . $due->copy()->subDay()->translatedFormat('d M Y') . '). '
+                        . 'Status follow up: ' . ($x['follow_up']?->status ?? 'Belum') . '.',
+                    3,
+                    $due,
+                    $this->to('admin.siswa.detail', $x['student']->id, 'siswa')
+                );
+            })
+            ->values();
+    }
+
+    /** @return Collection<int, array{student: Student, expired_start: Carbon, follow_up: ?EnrollmentFollowUp}> keyed by student_id */
+    protected function pendingLeaveEnd(): Collection
+    {
+        return $this->leaveEndMemo ??= $this->buildPendingLeaveEnd();
+    }
+
+    protected function buildPendingLeaveEnd(): Collection
+    {
+        $expiry = app(EnrollmentExpiryService::class);
+
+        $byStudent = ClassEnrollment::query()
+            ->with(['student', 'class'])
+            ->where('status', '!=', 'Cancelled')
+            ->whereHas('student')
+            ->get()
+            ->groupBy('student_id')
+            // siswa yang masih punya kelas berjalan / menunggu kelas tidak sedang cuti (aturan sama dengan StudentStatusService)
+            ->reject(fn ($list) => $list->contains(function ($e) {
+                if ($e->status === 'Waiting Class') {
+                    return true;
+                }
+                if ($e->status !== 'Active') {
+                    return false;
+                }
+
+                $class = $e->class;
+
+                return ! $class || (in_array($class->status, ['Open', 'Running'], true)
+                    && (! $class->end_date || $class->end_date->gte(today())));
+            }));
+
+        $found = $byStudent
+            ->map(function ($list) use ($expiry) {
+                // enrollment dengan expired paling akhir yang menentukan (sama dengan StudentStatusService)
+                $pick = $list
+                    ->map(fn ($e) => ['e' => $e, 'w' => $expiry->windows($e)])
+                    ->filter(fn ($x) => $x['w'])
+                    ->sortByDesc(fn ($x) => $x['w']['expired_start']->timestamp)
+                    ->first();
+
+                if (! $pick) {
+                    return null;
+                }
+
+                $due = $pick['w']['expired_start'];
+
+                return today()->gte($due->copy()->subDays(self::LEAVE_END_REMIND_DAYS)) && today()->lt($due)
+                    ? ['student' => $pick['e']->student, 'expired_start' => $due]
+                    : null;
+            })
+            ->filter();
+
+        if ($found->isEmpty()) {
+            return collect();
+        }
+
+        $latestFu = $this->latestFollowUpByStudent($found->keys()->values());
+
+        return $found
+            ->map(fn ($x, $sid) => $x + ['follow_up' => $latestFu[$sid] ?? null])
+            ->filter(fn ($x) => ! $x['follow_up'] || in_array($x['follow_up']->status, self::FOLLOW_UP_UNDECIDED, true));
+    }
+
     /** Follow up terbaru per siswa (lintas enrollment), diambil sekali untuk banyak siswa. */
     protected function latestFollowUpByStudent(Collection $studentIds): Collection
     {
@@ -251,7 +581,7 @@ class AdminNotificationService
      |  KELAS
      * ====================================================================== */
 
-    /** Kelas berakhir H-1, Hari H, H+1 (berdasarkan pertemuan terakhir, bukan hanya end_date). */
+    /** Kelas berakhir H-1, Hari H, H+1 (berdasarkan pertemuan terakhir, bukan hanya end_date). Selalu mendesak: admin harus follow up lanjut program. */
     protected function classesEnding(): Collection
     {
         $from = today()->subDay();
@@ -290,8 +620,8 @@ class AdminNotificationService
                     'kelas',
                     'Kelas akan berakhir (' . $this->dayLabel($end) . ')',
                     $this->className($c) . ($c->teacher ? " — {$c->teacher->name}" : '')
-                        . ' ' . $this->endsText($end) . '.',
-                    $end->isToday() ? 3 : 2,
+                        . ' ' . $this->endsText($end) . '. Siapkan follow up lanjut program ke siswa.',
+                    3,
                     $end,
                     $this->to('admin.kelas.ubah-jadwal', $c->id, 'kelas')
                 );
@@ -330,7 +660,8 @@ class AdminNotificationService
      * ====================================================================== */
 
     /**
-     * Penagihan: mulai H-1 sebelum jatuh tempo sampai pembayaran dilakukan.
+     * Penagihan: mulai H-2 sebelum jatuh tempo sampai pembayaran dilakukan.
+     * H-2 dan H-1 = perlu tindakan; mulai hari jatuh tempo dan seterusnya = mendesak.
      * Jatuh tempo = tanggal 5 bulan berikutnya dari tanggal bayar terakhir
      * (aturan yang sama dengan invoice). Cara B: tiap transaksi = row baru,
      * jadi hanya row TERAKHIR per enrollment yang dilihat.
@@ -365,7 +696,7 @@ class AdminNotificationService
                 // Tanggal 5 sejauh jarak termin paket (1 bulan, 3 bulan, dst.), sama dengan jatuh tempo di invoice
                 $due = app(PaymentInstallmentService::class)->nextDueDate($enrollment, $p->payment_date);
 
-                return today()->gte($due->copy()->subDay()) ? [$p, $enrollment, $due] : null;
+                return today()->gte($due->copy()->subDays(self::PAYMENT_REMIND_DAYS_BEFORE)) ? [$p, $enrollment, $due] : null;
             })
             ->filter()
             ->map(function ($x) {
@@ -376,7 +707,7 @@ class AdminNotificationService
                     'Penagihan pembayaran',
                     "{$enrollment->student?->name}: sisa tagihan Rp " . number_format($p->remaining_bill, 0, ',', '.')
                         . ', ' . $this->dueText($due) . '.',
-                    today()->gt($due) ? 3 : 2,
+                    today()->gte($due) ? 3 : 2,
                     $due
                 );
             });
@@ -480,6 +811,18 @@ class AdminNotificationService
         $name = self::ROUTES[$section] ?? null;
 
         return $name && Route::has($name) ? route($name) : '#';
+    }
+
+    protected function milestoneDate(Carbon $anchor, array $m): Carbon
+    {
+        return $m[0] === 'm'
+            ? $anchor->copy()->addMonthsNoOverflow($m[1])
+            : $anchor->copy()->addDays($m[1]);
+    }
+
+    protected function milestoneLabel(array $m): string
+    {
+        return $m[0] === 'm' ? "H+{$m[1]} bulan" : "H+{$m[1]}";
     }
 
     protected function diffFromToday(Carbon $target): int

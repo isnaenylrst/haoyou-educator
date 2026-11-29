@@ -454,8 +454,18 @@ class InvoiceService
         $values['logo'] = $this->logoTag();
         $values['watermark'] = $this->watermarkTag();
 
+        $sampleDate = Carbon::create(2026, 11, 26);
+
         if ($key === self::TEMPLATE_KEY_EXTRA) {
             $values['rincian_biaya'] = $this->extraRow('[Jenis biaya tambahan]', '[Jumlah]');
+
+            // {rincian_tagihan} berada langsung di dalam <table>, jadi harus berisi baris <tr>.
+            // Teks placeholder biasa membuat dompdf error "Parent table not found for table cell".
+            $values['rincian_tagihan'] = $this->billingRows([
+                ['label' => 'Kelas Pengganti', 'due' => $sampleDate, 'amount' => 175000.0, 'paid' => false, 'paid_date' => null],
+                ['label' => 'Home Visit', 'due' => $sampleDate, 'amount' => 50000.0, 'paid' => false, 'paid_date' => null],
+            ], [0, 1], 0.0);
+            $values['total_tagihan'] = $this->rupiah(225000);
 
             return $this->toPdf(
                 $this->render($content, $values, false, false)
@@ -466,7 +476,6 @@ class InvoiceService
         $values['rincian_awal']     = '';
         $values['rincian_diskon']   = '';
 
-        $sampleDate = Carbon::create(2026, 11, 26);
         $samplePlan = [
             ['label' => 'Biaya Pendaftaran', 'due' => $sampleDate, 'amount' => 300000.0, 'paid' => true, 'paid_date' => $sampleDate],
             ['label' => 'Biaya Aktivitas', 'due' => Carbon::create(2026, 12, 5), 'amount' => 300000.0, 'paid' => false, 'paid_date' => null],
@@ -476,8 +485,11 @@ class InvoiceService
 
         $values['rincian_tagihan'] = $this->billingRows($samplePlan, [1, 2], 0.0);
 
+        $rendered = $this->render($content, $values, false, true);
+        $rendered = preg_replace('/<!--\/?JIKA_[A-Z0-9_]+-->/', '', $rendered);
+
         return $this->toPdf(
-            $this->render($content, $values, true, true),
+            $rendered,
             true
         );
     }
@@ -1186,11 +1198,13 @@ class InvoiceService
                 '<!--RINCIAN_AWAL-->',
                 '<!--RINCIAN_DISKON-->',
                 '<!--RINCIAN_TAMBAHAN-->',
+                '<!--RINCIAN_TAGIHAN-->',
             ],
             [
                 $values['rincian_awal'] ?? '',
                 $values['rincian_diskon'] ?? '',
                 $values['rincian_tambahan'] ?? '',
+                $values['rincian_tagihan'] ?? '',
             ],
             $html
         );
@@ -1272,9 +1286,53 @@ class InvoiceService
             . '</body>
         </html>';
 
-        return Pdf::loadHTML($html)
+        $make = fn (string $h) => Pdf::loadHTML($h)
             ->setPaper('a4', $landscape ? 'landscape' : 'portrait')
             ->output();
+
+        try {
+            return $make($html);
+        } catch (\Dompdf\Exception $e) {
+            // Template tersimpan kadang punya <tr>/<td> di luar <table>
+            // (mis. sisa editor). Rapikan lalu coba sekali lagi.
+            if (! str_contains($e->getMessage(), 'Parent table not found')) {
+                throw $e;
+            }
+
+            return $make($this->repairOrphanTableCells($html));
+        }
+    }
+
+    /**
+     * Membungkus <td>/<th> tanpa <tr> dan <tr> tanpa <table> agar dompdf
+     * tidak error "Parent table not found for table cell".
+     */
+    private function repairOrphanTableCells(string $html): string
+    {
+        $dom = new \DOMDocument();
+        $previous = libxml_use_internal_errors(true);
+        $dom->loadHTML('<?xml encoding="utf-8" ?>' . $html);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+
+        $xpath = new \DOMXPath($dom);
+
+        // 1) sel tanpa baris
+        foreach (iterator_to_array($xpath->query('//td[not(ancestor::tr)] | //th[not(ancestor::tr)]')) as $cell) {
+            $tr = $dom->createElement('tr');
+            $cell->parentNode->insertBefore($tr, $cell);
+            $tr->appendChild($cell);
+        }
+
+        // 2) baris tanpa tabel
+        foreach (iterator_to_array($xpath->query('//tr[not(ancestor::table)]')) as $tr) {
+            $table = $dom->createElement('table');
+            $table->setAttribute('style', 'width:100%;border-collapse:collapse;');
+            $tr->parentNode->insertBefore($table, $tr);
+            $table->appendChild($tr);
+        }
+
+        return $dom->saveHTML();
     }
 
     /* ==========================================================
@@ -1382,7 +1440,7 @@ class InvoiceService
 
         return '<img src="data:image/png;base64,'
             . base64_encode(file_get_contents($path))
-            . '" style="width:56px;">';
+            . '" style="width:125px;height:auto;display:block;">';
     }
 
     private function rupiah(float $amount): string
