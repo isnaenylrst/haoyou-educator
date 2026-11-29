@@ -95,10 +95,16 @@ class PrintTemplateSeeder extends Seeder
         <div style="position:relative;font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000;">
         {watermark}
 
-        <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:4px;">
-        <div style="font-size:15pt;font-weight:bold;">Haoyou Educator</div>
-        <div style="font-size:8pt;">Jl. Terusan Dieng No.9E, Pisang Candi, Kec. Sukun, Kota Malang, Jawa Timur 65115</div>
-        <div style="font-size:10pt;">Email : haoyoueducator@gmail.com &nbsp; HP : 089679209062</div>
+        <div style="border-bottom:1.5px solid #000;padding-bottom:8px;margin-bottom:4px;">
+        <table style="margin:0 auto;border-collapse:collapse;"><tr>
+        <td style="width:140px;vertical-align:middle;padding-right:14px;">{logo}</td>
+        <td style="vertical-align:middle;text-align:center;">
+        <div style="font-size:19pt;font-weight:bold;line-height:1.2;">Haoyou Educator</div>
+        <div style="font-size:10.5pt;line-height:1.35;margin-top:2px;">Jl. Terusan Dieng No.9E, Pisang Candi, Kec. Sukun, Kota Malang, Jawa Timur 65115</div>
+        <div style="font-size:10.5pt;line-height:1.35;margin-top:2px;">Email : haoyoueducator@gmail.com &nbsp; HP : 089679209062</div>
+        </td>
+        <td style="width:140px;">&nbsp;</td>
+        </tr></table>
         </div>
 
         <div style="font-size:20pt;font-weight:bold;color:#FFC000;margin-top:10px;line-height:1.1;">INVOICE</div>
@@ -143,7 +149,7 @@ class PrintTemplateSeeder extends Seeder
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Keterangan</td>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Tanggal Lunas</td>
         </tr>
-        {rincian_tagihan}
+        <!--RINCIAN_TAGIHAN-->
         <tr>
         <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">Total tagihan</td>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;text-align:right;white-space:nowrap;">{total_tagihan}</td>
@@ -381,10 +387,15 @@ class PrintTemplateSeeder extends Seeder
         return <<<'HTML'
         <div style="position:relative;font-family:Arial,Helvetica,sans-serif;font-size:10pt;color:#000;">
 
-        <div style="text-align:center;border-bottom:1px solid #000;padding-bottom:4px;">
+        <div style="border-bottom:1px solid #000;padding-bottom:4px;">
+        <table style="margin:0 auto;border-collapse:collapse;"><tr>
+        <td style="vertical-align:middle;padding-right:12px;">{logo}</td>
+        <td style="vertical-align:middle;text-align:center;">
         <div style="font-size:15pt;font-weight:bold;">Haoyou Educator</div>
         <div style="font-size:8pt;">Jl. Terusan Dieng No.9E, Pisang Candi, Kec. Sukun, Kota Malang, Jawa Timur 65115</div>
         <div style="font-size:10pt;">Email : haoyoueducator@gmail.com &nbsp; HP : 089679209062</div>
+        </td>
+        </tr></table>
         </div>
 
         <div style="font-size:20pt;font-weight:bold;color:#FFC000;margin-top:10px;line-height:1.1;">INVOICE TAGIHAN</div>
@@ -431,7 +442,7 @@ class PrintTemplateSeeder extends Seeder
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Keterangan</td>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFD966;font-weight:bold;width:18%;text-align:center;">Tanggal Lunas</td>
         </tr>
-        {rincian_tagihan}
+        <!--RINCIAN_TAGIHAN-->
         <tr>
         <td colspan="2" style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;">Total tagihan</td>
         <td style="border:1px solid #000;padding:3px 6px;vertical-align:top;background:#FFFAEB;font-weight:bold;text-align:right;white-space:nowrap;">{total_tagihan}</td>
