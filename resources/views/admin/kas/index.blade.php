@@ -4,7 +4,45 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
     <style>
+        /* ---- Kartu ringkasan yang bisa diklik ---- */
+        a.stat-card { text-decoration: none; color: inherit; display: block; cursor: pointer;
+                      transition: transform .15s ease, box-shadow .15s ease; }
+        a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card:focus-visible { outline: 2px solid var(--primary, #f26a1b); outline-offset: 2px; }
+        a.stat-card.is-active { transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+
+        /* ---- Filter tanggal (kalender rentang) ---- */
+        .range-picker { position: relative; display: inline-flex; align-items: center; min-width: 215px; }
+        .range-picker > i.fa-calendar { position: absolute; left: 14px; color: #64748b; pointer-events: none; font-size: 14px; }
+        .range-picker input.select-chip { width: 100%; padding-left: 38px; padding-right: 32px; cursor: pointer; background: #fff; }
+        .range-picker input.select-chip:focus, .range-picker input.select-chip.active { outline: none; border-color: var(--primary, #f26a1b); }
+        .range-picker .range-clear { position: absolute; right: 10px; border: 0; background: none; color: #9ca3af; cursor: pointer; display: none; padding: 4px; }
+        .range-picker.has-value .range-clear { display: inline-block; }
+        .range-picker .range-clear:hover { color: #ef4444; }
+
+        /* ---- Toolbar filter: satu baris di layar lebar ---- */
+        @media (min-width: 1100px) {
+            .toolbar:has(.range-picker) { flex-wrap: nowrap; align-items: center; }
+            .toolbar:has(.range-picker) > * { min-width: 0; }
+            .toolbar:has(.range-picker) > div:first-child { min-width: 160px !important; }
+            .toolbar:has(.range-picker) .select-chip { text-overflow: ellipsis; }
+            .toolbar:has(.range-picker) .range-picker { flex: 0 0 215px; min-width: 215px; }
+        }
+
+        .flatpickr-calendar { border-radius: 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, .14); border: 1px solid #e5e7eb; font-family: inherit; padding: 8px 6px; }
+        .flatpickr-calendar:before, .flatpickr-calendar:after { display: none; }
+        .flatpickr-months .flatpickr-month { height: 40px; }
+        .flatpickr-current-month { font-size: 112%; }
+        .flatpickr-current-month .cur-month { font-weight: 700; }
+        span.flatpickr-weekday { font-weight: 600; color: #64748b; }
+        .flatpickr-day { border-radius: 50%; max-width: 40px; height: 40px; line-height: 40px; }
+        .flatpickr-day.today { border-color: #94a3b8; }
+        .flatpickr-day.selected, .flatpickr-day.startRange, .flatpickr-day.endRange {
+            background: var(--primary, #f26a1b); border-color: var(--primary, #f26a1b); color: #fff; }
+        .flatpickr-day.inRange { background: #fff1e8; border-color: #fff1e8; box-shadow: -5px 0 0 #fff1e8, 5px 0 0 #fff1e8; }
+
         .badge-owner { background: rgba(168, 85, 247, .12); color: #9333ea; }
 
         .stat-row-6 {
@@ -131,6 +169,13 @@
     </div>
 @endif
 
+@php
+    // Link kartu ringkasan: pertahankan periode/kategori/pencarian, ganti filter status saja
+    $cardLink = fn (?string $st, string $hash = '') => $currentIndexUrl . '?' . http_build_query(
+        array_filter(array_merge(request()->except('page', 'status'), ['status' => $st]), fn ($v) => $v !== null && $v !== '')
+    ) . $hash;
+@endphp
+
 {{-- RINGKASAN --}}
 <div class="period-header-line">
     <span class="period-badge-chip">
@@ -145,7 +190,7 @@
 </div>
 
 <div class="stat-row-6">
-    <div class="stat-card c-blue">
+    <a href="{{ $cardLink('Disetujui') }}" class="stat-card c-blue" title="Lihat pengeluaran yang mengurangi saldo (Disetujui)">
         <div class="stat-top">
             <span class="stat-label">Saldo Kas</span>
             <i class="fa-solid fa-wallet stat-icon"></i>
@@ -154,45 +199,45 @@
         <div class="stat-note {{ $saldoKas < 0 ? 'warn' : '' }}">
             Per {{ $asOfLabel }} &middot; kas masuk dikurangi pengeluaran disetujui
         </div>
-    </div>
+    </a>
 
-    <div class="stat-card c-green">
+    <a href="#riwayat-kas-masuk" class="stat-card c-green" title="Lihat riwayat kas masuk">
         <div class="stat-top">
             <span class="stat-label">Kas Masuk</span>
             <i class="fa-solid fa-arrow-trend-up stat-icon"></i>
         </div>
         <div class="stat-value money">{{ format_rupiah($kasMasukPeriode) }}</div>
         <div class="stat-note up">{{ $kasMasukCount }} penerimaan pada periode ini</div>
-    </div>
+    </a>
 
-    <div class="stat-card c-red">
+    <a href="{{ $cardLink('Disetujui') }}" class="stat-card c-red {{ $status === 'Disetujui' ? 'is-active' : '' }}" title="Lihat pengeluaran yang sudah disetujui">
         <div class="stat-top">
             <span class="stat-label">Pengeluaran Disetujui</span>
             <i class="fa-solid fa-arrow-trend-down stat-icon"></i>
         </div>
         <div class="stat-value money">{{ format_rupiah($totalDisetujui) }}</div>
         <div class="stat-note">Sudah ditandatangani Owner, mengurangi saldo</div>
-    </div>
+    </a>
 
-    <div class="stat-card c-yellow">
+    <a href="{{ $cardLink('Menunggu Owner') }}" class="stat-card c-yellow {{ $status === 'Menunggu Owner' ? 'is-active' : '' }}" title="Lihat pengeluaran yang menunggu TTD Owner">
         <div class="stat-top">
             <span class="stat-label">Menunggu TTD Owner</span>
             <i class="fa-solid fa-hourglass-half stat-icon"></i>
         </div>
         <div class="stat-value money">{{ format_rupiah($menungguTotal) }}</div>
         <div class="stat-note {{ $menungguCount > 0 ? 'warn' : '' }}">{{ $menungguCount }} pengeluaran</div>
-    </div>
+    </a>
 
-    <div class="stat-card c-blue">
+    <a href="{{ $cardLink('Menunggu Owner') }}" class="stat-card c-blue" title="Lihat pengeluaran yang masih menunggu TTD Owner">
         <div class="stat-top">
             <span class="stat-label">Saldo Setelah Menunggu</span>
             <i class="fa-solid fa-scale-balanced stat-icon"></i>
         </div>
         <div class="stat-value money {{ $saldoSetelahMenunggu < 0 ? 'is-negative' : '' }}">{{ format_rupiah($saldoSetelahMenunggu) }}</div>
         <div class="stat-note">Jika semua yang menunggu TTD disetujui</div>
-    </div>
+    </a>
 
-    <div class="stat-card">
+    <a href="{{ $cardLink('Ditolak') }}" class="stat-card {{ $status === 'Ditolak' ? 'is-active' : '' }}" title="Lihat pengeluaran yang ditolak">
         <div class="stat-top">
             <span class="stat-label">Ditolak</span>
             <i class="fa-solid fa-circle-xmark stat-icon"></i>
@@ -201,7 +246,7 @@
         <div class="stat-note {{ $ditolakCount > 0 ? 'warn' : '' }}">
             Perlu diperbaiki & dikirim ulang
         </div>
-    </div>
+    </a>
 </div>
 
 {{-- FILTER --}}
@@ -231,10 +276,13 @@
 
     <input type="month" name="bulan" id="filterBulan" class="select-chip" value="{{ $bulan ?? '' }}" title="Pilih per Bulan">
 
-    <div class="date-range" title="Filter rentang tanggal pembelian">
-        <input type="date" name="date_from" id="filterFrom" class="select-chip" value="{{ $dateFrom }}">
-        <span>-</span>
-        <input type="date" name="date_to" id="filterTo" class="select-chip" value="{{ $dateTo }}">
+    {{-- Kalender rentang tanggal pembelian (date_from & date_to dikirim lewat input hidden) --}}
+    <div class="range-picker {{ ($dateFrom || $dateTo) ? 'has-value' : '' }}" title="Filter rentang tanggal pembelian">
+        <i class="fa-regular fa-calendar"></i>
+        <input type="text" id="filterRange" class="select-chip" placeholder="Rentang tanggal" readonly>
+        <input type="hidden" name="date_from" id="filterFrom" value="{{ $dateFrom }}">
+        <input type="hidden" name="date_to" id="filterTo" value="{{ $dateTo }}">
+        <button type="button" class="range-clear" id="filterRangeClear" aria-label="Hapus rentang tanggal"><i class="fa-solid fa-xmark"></i></button>
     </div>
 </form>
 
@@ -424,7 +472,7 @@
 </div>
 
 {{-- RIWAYAT KAS MASUK --}}
-<div class="card recap-card">
+<div class="card recap-card" id="riwayat-kas-masuk">
     <div class="recap-head">
         Riwayat Kas Masuk
         <span class="period-note">
@@ -804,7 +852,55 @@
 @endsection
 
 @push('scripts')
+<script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/id.js"></script>
 <script>
+    (function () {
+        var fForm   = document.getElementById('filterForm');
+        var rFrom   = document.getElementById('filterFrom');
+        var rTo     = document.getElementById('filterTo');
+        var rBulan  = document.getElementById('filterBulan');
+        var rPeriode = document.getElementById('filterPeriode');
+        var rClear  = document.getElementById('filterRangeClear');
+        if (!fForm || !rFrom || !rTo || typeof flatpickr === 'undefined') { return; }
+
+        var picker = flatpickr('#filterRange', {
+            mode: 'range',
+            locale: 'id',
+            showMonths: window.innerWidth >= 768 ? 2 : 1,
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'd M Y',
+            defaultDate: (rFrom.value || rTo.value) ? [rFrom.value || rTo.value, rTo.value || rFrom.value] : null,
+            onReady: function (sel, str, fp) {
+                fp.altInput.classList.add('select-chip');
+                fp.altInput.placeholder = 'Rentang tanggal';
+                fp.altInput.readOnly = true;
+            },
+            onClose: function (selected) {
+                if (!selected.length) { return; }
+                var f = flatpickr.formatDate(selected[0], 'Y-m-d');
+                var t = flatpickr.formatDate(selected[1] || selected[0], 'Y-m-d');
+                if (f === rFrom.value && t === rTo.value) { return; }
+                rFrom.value = f;
+                rTo.value = t;
+                // rentang tanggal dan bulan tidak dipakai bersamaan
+                if (rBulan) { rBulan.value = ''; }
+                if (rPeriode) { rPeriode.disabled = true; }
+                fForm.submit();
+            },
+        });
+
+        if (rClear) {
+            rClear.addEventListener('click', function () {
+                picker.clear();
+                rFrom.value = '';
+                rTo.value = '';
+                fForm.submit();
+            });
+        }
+    })();
+
     (function () {
         function openModal(id) {
             var el = document.getElementById(id);
@@ -948,6 +1044,8 @@
         if (filterForm) {
             var timer = null;
             filterForm.addEventListener('change', function (e) {
+                // kalender rentang mengirim form sendiri saat ditutup
+                if (e.target.id === 'filterRange' || (e.target.classList && e.target.classList.contains('flatpickr-input'))) { return; }
                 clearTimeout(timer);
                 var isDate = e.target.type === 'date' || e.target.type === 'month';
                 timer = setTimeout(function () { filterForm.submit(); }, isDate ? 700 : 0);

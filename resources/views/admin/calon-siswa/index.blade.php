@@ -4,9 +4,29 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css">
     <style>
         .fu-cell { cursor:pointer; }
         .fu-date { font-size:12px; color:#6b7280; margin-top:2px; }
+
+        .date-range-chip { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+        .date-range-chip > i.fa-calendar { color: #888; }
+        .date-range-chip .select-chip { width: 190px; min-width: 0; cursor: pointer; }
+        .date-reset { border: 0; background: transparent; color: #888; cursor: pointer; padding: 4px; }
+        .date-reset:hover { color: #dc2626; }
+        .flatpickr-calendar { font-family: inherit; }
+
+        /* Kartu statistik yang bisa diklik */
+        .stat-card.is-clickable { cursor: pointer; transition: transform .15s, box-shadow .15s; }
+        .stat-card.is-clickable:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card.is-active {transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+
+        /* Semua filter satu baris di layar lebar; pencarian yang mengecil */
+        @media (min-width: 1100px) {
+            #filterForm .toolbar { flex-wrap: nowrap; }
+            #filterForm .toolbar-search { flex: 1 1 140px; min-width: 120px; }
+            #filterForm .toolbar > select.select-chip { flex: 0 1 auto; min-width: 0; max-width: 170px; }
+        }
     </style>
 @endpush
 
@@ -36,8 +56,19 @@
     </div>
 
     {{-- ========================= STATISTIK ========================= --}}
+    @php
+        // Klik kartu = pasang/lepas filter kartu, filter toolbar tetap terbawa
+        $cardUrl = fn (?string $kartu) => route(
+            'admin.calon-siswa.index',
+            array_filter(array_merge(request()->except('kartu', 'page'), ['kartu' => $kartu]))
+        );
+        $activeCard = request('kartu');
+    @endphp
+
     <div class="stat-row">
-        <div class="stat-card c-yellow">
+        <div class="stat-card c-yellow is-clickable {{ ! $activeCard ? 'is-active' : '' }}"
+             role="link" tabindex="0" onclick="window.location='{{ $cardUrl(null) }}'"
+             onkeydown="if (event.key === 'Enter') window.location='{{ $cardUrl(null) }}'">
             <div class="stat-top">
                 <span class="stat-label">Total Lead Aktif</span>
                 <i class="fa-solid fa-users stat-icon"></i>
@@ -46,16 +77,22 @@
             <div class="stat-note">Total calon siswa</div>
         </div>
 
-        <div class="stat-card c-blue">
+        <div class="stat-card c-blue is-clickable {{ $activeCard === 'trial' ? 'is-active' : '' }}"
+             role="link" tabindex="0"
+             onclick="window.location='{{ $activeCard === 'trial' ? $cardUrl(null) : $cardUrl('trial') }}'"
+             onkeydown="if (event.key === 'Enter') window.location='{{ $activeCard === 'trial' ? $cardUrl(null) : $cardUrl('trial') }}'">
             <div class="stat-top">
                 <span class="stat-label">Trial Hari ini</span>
                 <i class="fa-solid fa-flask stat-icon"></i>
             </div>
             <div class="stat-value">{{ $trialToday }}</div>
-            <div class="stat-note">Jumlah Trail Hari ini</div>
+            <div class="stat-note">Jumlah Trial Hari ini</div>
         </div>
 
-        <div class="stat-card c-red">
+        <div class="stat-card c-red is-clickable {{ $activeCard === 'konsultasi' ? 'is-active' : '' }}"
+             role="link" tabindex="0"
+             onclick="window.location='{{ $activeCard === 'konsultasi' ? $cardUrl(null) : $cardUrl('konsultasi') }}'"
+             onkeydown="if (event.key === 'Enter') window.location='{{ $activeCard === 'konsultasi' ? $cardUrl(null) : $cardUrl('konsultasi') }}'">
             <div class="stat-top">
                 <span class="stat-label">Konsultasi</span>
                 <i class="fa-solid fa-comments stat-icon"></i>
@@ -76,6 +113,9 @@
 
     {{-- ========================= FILTER ========================= --}}
     <form method="GET" action="{{ route('admin.calon-siswa.index') }}" id="filterForm">
+        @if (request('kartu'))
+            <input type="hidden" name="kartu" value="{{ request('kartu') }}">
+        @endif
         <div class="toolbar">
             <div class="toolbar-search">
                 <i class="fa-solid fa-magnifying-glass"></i>
@@ -110,6 +150,18 @@
                 <option value="Completed" {{ request('trial_status') == 'Completed' ? 'selected' : '' }}>Completed</option>
                 <option value="Cancelled" {{ request('trial_status') == 'Cancelled' ? 'selected' : '' }}>Cancelled</option>
             </select>
+
+            <div class="date-range-chip">
+                <i class="fa-regular fa-calendar"></i>
+                <input type="text" id="dateRange" class="select-chip" placeholder="Tanggal masuk" autocomplete="off">
+                @if (request('date_from') || request('date_to'))
+                    <button type="button" id="dateReset" class="date-reset" title="Hapus rentang tanggal">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                @endif
+                <input type="hidden" name="date_from" id="dateFrom" value="{{ request('date_from') }}">
+                <input type="hidden" name="date_to" id="dateTo" value="{{ request('date_to') }}">
+            </div>
         </div>
     </form>
 
@@ -783,7 +835,42 @@
 @endsection
 
 @push('scripts')
+<script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/l10n/id.js"></script>
 <script>
+    /* FILTER: rentang tanggal masuk (2 bulan, pilih awal lalu akhir) */
+    (function () {
+        const form = document.getElementById('filterForm');
+        const from = document.getElementById('dateFrom');
+        const to   = document.getElementById('dateTo');
+
+        const fp = flatpickr('#dateRange', {
+            mode: 'range',
+            locale: 'id',
+            showMonths: 2,
+            monthSelectorType: 'static',
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'j M Y',
+            altInputClass: 'select-chip',
+            defaultDate: [from.value, to.value].filter(Boolean),
+            onChange: function (dates, _str, inst) {
+                if (dates.length === 2) {
+                    from.value = inst.formatDate(dates[0], 'Y-m-d');
+                    to.value   = inst.formatDate(dates[1], 'Y-m-d');
+                    form.submit();
+                } else if (dates.length === 0 && (from.value || to.value)) {
+                    from.value = '';
+                    to.value   = '';
+                    form.submit();
+                }
+            },
+        });
+
+        const reset = document.getElementById('dateReset');
+        if (reset) reset.addEventListener('click', function () { fp.clear(); });
+    })();
+
 
     (function () {
         const searchInput = document.getElementById('searchInput');

@@ -56,8 +56,8 @@ class OperationalExpenseController extends Controller
             $bulan = now()->format('Y-m');
         }
 
+        // Base tanpa filter status: angka kartu tidak ikut berubah saat sebuah kartu diklik
         $base = OperationalExpense::query()
-            ->when($status, fn ($q) => $q->where('status', $status))
             ->when($category, fn ($q) => $q->where('category', $category))
             ->when($search, function ($q) use ($search) {
                 $q->where(function ($s) use ($search) {
@@ -78,6 +78,9 @@ class OperationalExpenseController extends Controller
                     });
                 }
             );
+
+        // Tabel: base + filter status
+        $listQuery = (clone $base)->when($status, fn ($q) => $q->where('status', $status));
 
         // Kartu ringkasan: yang dihitung sebagai pengeluaran hanya yang sudah Disetujui Owner
         $totalDisetujui = (float) (clone $base)->where('status', 'Disetujui')->sum('amount');
@@ -108,7 +111,7 @@ class OperationalExpenseController extends Controller
         // Yang menunggu Owner ditaruh paling atas
         $order = "CASE status WHEN 'Menunggu Owner' THEN 1 WHEN 'Ditolak' THEN 2 WHEN 'Disetujui' THEN 3 ELSE 99 END";
 
-        $expenses = (clone $base)
+        $expenses = (clone $listQuery)
             ->with(['creator', 'owner'])
             ->orderByRaw($order)
             ->latest('date')

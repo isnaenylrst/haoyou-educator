@@ -4,11 +4,15 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css">
     <style>
         a.stat-card { display:block; text-decoration:none; color:inherit; cursor:pointer; transition:transform .12s, box-shadow .12s; }
-        a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card:hover {transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
         a.stat-card.is-active {transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
-        .date-field { display:inline-flex; align-items:center; gap:6px; font-size:13px; color:#6b7280; }
+        .date-range-chip { display:flex; align-items:center; gap:6px; flex-shrink:0; }
+        .date-range-chip > i.fa-calendar { color:#888; }
+        .date-range-chip .select-chip { width:210px; min-width:0; cursor:pointer; }
+        .flatpickr-calendar { font-family:inherit; }
         .fu-cell { cursor:pointer; }
         .fu-date { font-size:12px; color:#6b7280; margin-top:2px; }
     </style>
@@ -114,23 +118,18 @@
                 <option value="private" {{ request('program') === 'private' ? 'selected' : '' }}>Private</option>
             </select>
 
-            <span class="date-field">
-                Bergabung
-                <input type="date" name="dari" class="select-chip" value="{{ request('dari') }}"
-                       title="Tanggal bergabung dari" onchange="this.form.submit()">
-                s/d
-                <input type="date" name="sampai" class="select-chip" value="{{ request('sampai') }}"
-                       title="Tanggal bergabung sampai" onchange="this.form.submit()">
-            </span>
+            <div class="date-range-chip">
+                <i class="fa-regular fa-calendar"></i>
+                <input type="text" id="dateRange" class="select-chip"
+                       placeholder="Bergabung: {{ $rangeLabel }}" autocomplete="off"
+                       title="Tanggal bergabung. Hapus isinya untuk kembali ke bulan ini.">
+                <input type="hidden" name="dari" id="dateFrom" value="{{ request('dari') }}">
+                <input type="hidden" name="sampai" id="dateTo" value="{{ request('sampai') }}">
+            </div>
 
             @if (request()->boolean('baru'))
                 <input type="hidden" name="baru" value="1">
             @endif
-
-            <a href="{{ route('admin.siswa') }}" class="btn">
-                <i class="fa-solid fa-rotate-right"></i>
-                Reset
-            </a>
         </div>
     </form>
 
@@ -727,7 +726,40 @@
 
 
 @push('scripts')
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/l10n/id.js"></script>
     <script>
+        /* FILTER: rentang tanggal bergabung (2 bulan, pilih awal lalu akhir) */
+        (function () {
+            const form = document.getElementById('filterForm');
+            const from = document.getElementById('dateFrom');
+            const to   = document.getElementById('dateTo');
+
+            flatpickr('#dateRange', {
+                mode: 'range',
+                locale: 'id',
+                showMonths: 2,
+                monthSelectorType: 'static',
+                dateFormat: 'Y-m-d',
+                altInput: true,
+                altFormat: 'j M Y',
+                altInputClass: 'select-chip',
+                allowInput: true, // hapus teks tanggal = kembali ke bulan ini
+                defaultDate: [from.value, to.value].filter(Boolean),
+                onChange: function (dates, _str, inst) {
+                    if (dates.length === 2) {
+                        from.value = inst.formatDate(dates[0], 'Y-m-d');
+                        to.value   = inst.formatDate(dates[1], 'Y-m-d');
+                        form.submit();
+                    } else if (dates.length === 0 && (from.value || to.value)) {
+                        from.value = '';
+                        to.value   = '';
+                        form.submit();
+                    }
+                },
+            });
+        })();
+
         /* ============================================================
         PENCARIAN (auto-submit)
         ============================================================ */

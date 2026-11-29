@@ -21,6 +21,12 @@ class CalonSiswaController extends Controller
      */
     public function index(Request $request)
     {
+        $request->validate([
+            'date_from' => ['nullable', 'date'],
+            'date_to'   => ['nullable', 'date', 'after_or_equal:date_from'],
+            'kartu'     => ['nullable', Rule::in(['trial', 'konsultasi'])],
+        ]);
+
         // ID follow-up terbaru per calon siswa
         $latestFollowUpIds = DB::table('follow_ups as f1')
             ->where('f1.followupable_type', CandidateStudent::class)
@@ -39,58 +45,75 @@ class CalonSiswaController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $query = CandidateStudent::with([
-            'latestFollowUp',
-            'program',
-            'privatePackage'
-        ])->whereDoesntHave('student');
+        // Semua filter toolbar dipakai bersama oleh daftar dan kartu statistik,
+        // jadi angka di kartu selalu mengikuti filter yang sedang aktif.
+        $applyFilters = function ($q) use ($request, $latestFollowUpIds) {
+            // Search
+            if ($request->filled('search')) {
+                $search = $request->search;
 
-        // Search
-        if ($request->filled('search')) {
-            $search = $request->search;
-
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%");
-            });
-        }
-
-        // Filter Program
-        if ($request->filled('program_id')) {
-            if ($request->program_id === 'private') {
-                $query->whereNotNull('private_package_id');
-            } else {
-                $query->where('program_id', $request->program_id);
-            }
-        }
-
-        // Filter Status Lead
-        if ($request->filled('lead_status')) {
-            $query->where('lead_status', $request->lead_status);
-        }
-
-        // Filter Status Trial
-        if ($request->filled('trial_status')) {
-            $query->where('trial_status', $request->trial_status);
-        }
-
-        // Filter Follow Up
-        if ($request->filled('followup')) {
-
-            if ($request->followup == 'today') {
-
-                $query->whereHas('followUps', function ($q) use ($latestFollowUpIds) {
-                    $q->whereIn('id', $latestFollowUpIds)
-                        ->whereDate('next_followup', today());
+                $q->where(function ($w) use ($search) {
+                    $w->where('name', 'like', "%{$search}%");
                 });
-
-            } elseif ($request->followup == 'overdue') {
-
-                $query->whereHas('followUps', function ($q) use ($latestFollowUpIds) {
-                    $q->whereIn('id', $latestFollowUpIds)
-                        ->whereDate('next_followup', '<', today());
-                });
-
             }
+
+            // Filter Program
+            if ($request->filled('program_id')) {
+                if ($request->program_id === 'private') {
+                    $q->whereNotNull('private_package_id');
+                } else {
+                    $q->where('program_id', $request->program_id);
+                }
+            }
+
+            // Filter Status Lead
+            if ($request->filled('lead_status')) {
+                $q->where('lead_status', $request->lead_status);
+            }
+
+            // Filter Status Trial
+            if ($request->filled('trial_status')) {
+                $q->where('trial_status', $request->trial_status);
+            }
+
+            // Filter rentang tanggal pertama kali masuk database (created_at)
+            if ($request->filled('date_from')) {
+                $q->whereDate('created_at', '>=', $request->date_from);
+            }
+
+            if ($request->filled('date_to')) {
+                $q->whereDate('created_at', '<=', $request->date_to);
+            }
+
+            // Filter Follow Up
+            if ($request->followup === 'today') {
+                $q->whereHas('followUps', function ($f) use ($latestFollowUpIds) {
+                    $f->whereIn('id', $latestFollowUpIds)->whereDate('next_followup', today());
+                });
+            } elseif ($request->followup === 'overdue') {
+                $q->whereHas('followUps', function ($f) use ($latestFollowUpIds) {
+                    $f->whereIn('id', $latestFollowUpIds)->whereDate('next_followup', '<', today());
+                });
+            }
+
+            return $q;
+        };
+
+        $filtered = fn () => CandidateStudent::query()->tap($applyFilters);
+
+        $query = $filtered()
+            ->with([
+                'latestFollowUp',
+                'program',
+                'privatePackage'
+            ])
+            ->whereDoesntHave('student');
+
+        // Kartu statistik yang diklik (Trial / Konsultasi hari ini)
+        if ($request->kartu === 'trial') {
+            $query->whereDate('trial_date', today());
+        } elseif ($request->kartu === 'konsultasi') {
+            $query->whereDate('consultation_date', today());
         }
 
         $candidateStudents = $query
@@ -104,26 +127,21 @@ class CalonSiswaController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        // Total Lead
-        $totalLead = CandidateStudent::whereDoesntHave('student')->count();
+        // Semua angka kartu mengikuti filter toolbar di atas
+        $totalLead = $filtered()->whereDoesntHave('student')->count();
 
-        // Trial Hari Ini
-        $trialToday = CandidateStudent::whereDoesntHave('student')
-            ->where('trial_date', today())
+        $trialToday = $filtered()->whereDoesntHave('student')
+            ->whereDate('trial_date', today())
             ->count();
 
-        // Konsultasi Hari Ini
-        $konsulToday = CandidateStudent::whereDoesntHave('student')
+        $konsulToday = $filtered()->whereDoesntHave('student')
             ->whereDate('consultation_date', today())
             ->count();
 
-        // Total Lead Keseluruhan
-        $totalLeadKeseluruhan = CandidateStudent::count();
+        // Conversion rate dari calon siswa yang lolos filter (termasuk yang sudah jadi siswa)
+        $totalLeadKeseluruhan = $filtered()->count();
+        $convertedStudent     = $filtered()->has('student')->count();
 
-        // Lead yang berhasil menjadi siswa
-        $convertedStudent = CandidateStudent::has('student')->count();
-
-        // Conversion Rate
         $conversionRate = $totalLeadKeseluruhan > 0
             ? round(($convertedStudent / $totalLeadKeseluruhan) * 100, 1)
             : 0;
