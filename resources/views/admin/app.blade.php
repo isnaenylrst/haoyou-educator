@@ -63,7 +63,7 @@
     {{-- =====================================================
         SIDEBAR
     ====================================================== --}}
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
 
         {{-- BRAND --}}
         <div class="brand">
@@ -240,6 +240,9 @@
 
     </aside>
 
+    {{-- Backdrop drawer sidebar (hanya tampil di HP saat menu terbuka) --}}
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
     {{-- =====================================================
         MAIN
     ====================================================== --}}
@@ -247,6 +250,12 @@
 
         {{-- TOPBAR --}}
         <header class="topbar">
+            {{-- Hamburger: hanya tampil di HP (<= 768px) --}}
+            <button type="button" class="topbar-button menu-toggle" id="sidebarToggle"
+                    aria-label="Buka menu" aria-controls="sidebar" aria-expanded="false">
+                <i class="fa-solid fa-bars topbar-icon"></i>
+            </button>
+
             <div class="search-box">
                 <i class="fa-solid fa-magnifying-glass"></i>
                 <input type="text" placeholder="Cari siswa, lead, invoice...">
@@ -313,18 +322,64 @@
 
 </div>
 
-{{-- Sidebar Collapse --}}
+{{-- Sidebar: collapse (desktop) + drawer (HP) --}}
 <script>
     document.addEventListener('DOMContentLoaded', function () {
-        const app = document.getElementById('adminApp');
+        const app            = document.getElementById('adminApp');
         const collapseButton = document.getElementById('sidebarCollapse');
+        const menuToggle     = document.getElementById('sidebarToggle');
+        const backdrop       = document.getElementById('sidebarBackdrop');
+        const mobile         = window.matchMedia('(max-width: 768px)');
 
+        function setDrawer(open) {
+            app.classList.toggle('sidebar-open', open);
+            document.body.classList.toggle('sidebar-locked', open);
+            if (menuToggle) {
+                menuToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                menuToggle.setAttribute('aria-label', open ? 'Tutup menu' : 'Buka menu');
+            }
+        }
+
+        if (menuToggle) {
+            menuToggle.addEventListener('click', function () {
+                setDrawer(!app.classList.contains('sidebar-open'));
+            });
+        }
+
+        if (backdrop) {
+            backdrop.addEventListener('click', function () { setDrawer(false); });
+        }
+
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && app.classList.contains('sidebar-open')) {
+                setDrawer(false);
+                if (menuToggle) menuToggle.focus();
+            }
+        });
+
+        // Tombol ‹ : di HP menutup drawer, di desktop mengecilkan sidebar
         if (collapseButton) {
             collapseButton.addEventListener('click', function () {
+                if (mobile.matches) {
+                    setDrawer(false);
+                    return;
+                }
                 const collapsed = app.classList.toggle('collapsed');
                 collapseButton.textContent = collapsed ? '›' : '‹';
             });
         }
+
+        // Saat lebar layar melewati 768px: tutup drawer & buang status collapsed
+        // supaya sidebar di HP selalu tampil penuh dengan label
+        function onBreakpointChange() {
+            setDrawer(false);
+            if (mobile.matches) {
+                app.classList.remove('collapsed');
+                if (collapseButton) collapseButton.textContent = '‹';
+            }
+        }
+        if (mobile.addEventListener) mobile.addEventListener('change', onBreakpointChange);
+        else mobile.addListener(onBreakpointChange);
     });
 </script>
 

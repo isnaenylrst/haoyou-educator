@@ -755,3 +755,178 @@ body {
         padding: 14px;
     }
 }
+
+/* =====================================================
+   RESPONSIVE TAMBAHAN
+   Ditambahkan di akhir file supaya mengalahkan aturan di atasnya.
+===================================================== */
+
+/* Tinggi layar HP: 100vh termasuk area address bar, 100dvh tidak */
+@supports (height: 100dvh) {
+    .app     { min-height: 100dvh; }
+    .sidebar { height: 100dvh; }
+}
+
+/* ---------- tablet / sidebar mode ikon ---------- */
+@media (max-width: 900px) {
+    /* logo 100px tadinya hanya mengecil kalau .app.collapsed; di sini
+       sidebar sudah 64px otomatis, jadi logo harus ikut mengecil */
+    .logo {
+        width: 36px;
+        height: 36px;
+    }
+
+    /* avatar 32px + padding 16px lebih lebar dari isi sidebar (36px) */
+    .user-chip {
+        justify-content: center;
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    /* search mengisi sisa ruang topbar, bukan lebar tetap */
+    .search-box {
+        width: auto;
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: 340px;
+    }
+}
+
+/* ---------- HP ---------- */
+@media (max-width: 640px) {
+    .topbar {
+        gap: 8px;
+    }
+
+    .search-box {
+        height: 38px;
+    }
+
+    .search-box small {
+        display: none;
+    }
+
+    .topbar-actions {
+        gap: 6px;
+        flex-shrink: 0;
+    }
+
+    .topbar-divider {
+        display: none;
+    }
+
+    .topbar-button {
+        width: 38px;
+        height: 38px;
+    }
+
+    .profile-avatar {
+        width: 38px;
+        height: 38px;
+    }
+
+    .topbar-profile {
+        padding-left: 0;
+        gap: 4px;
+    }
+
+    .page-content {
+        padding: 14px 12px 48px;
+    }
+}
+
+/* ---------- HP kecil ---------- */
+@media (max-width: 380px) {
+    .profile-caret {
+        display: none;
+    }
+}
+
+
+/* =====================================================
+   SIDEBAR OFF-CANVAS (HP)
+   <= 768px: sidebar jadi drawer. Dibuka lewat tombol hamburger
+   (#sidebarToggle), ditutup lewat backdrop, Esc, atau tombol ‹.
+   Class .sidebar-open dipasang JS di #adminApp (lihat app.blade.php).
+===================================================== */
+
+.menu-toggle      { display: none; }
+.sidebar-backdrop { display: none; }
+
+@media (max-width: 768px) {
+
+    .menu-toggle {
+        display: flex;
+        flex-shrink: 0;
+    }
+
+    .sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 260px;
+        max-width: 85vw;
+        z-index: 1040;
+        transform: translateX(-100%);
+        visibility: hidden;                 /* lepas dari urutan Tab saat tertutup */
+        transition: transform .22s ease, visibility .22s ease;
+    }
+
+    .app.sidebar-open .sidebar {
+        transform: none;
+        visibility: visible;
+        box-shadow: 0 0 40px rgba(17, 24, 39, .25);
+    }
+
+    /* Aturan 900px di atas menyempitkan sidebar jadi rel ikon.
+       Di drawer, tampilan penuh dikembalikan. */
+    .logo           { width: 80px; height: 80px; }
+    .brand-text     { display: flex; }
+    .nav-group-label { display: block; }
+    .nav-item span.label { display: inline; }
+    .nav-badge      { display: inline-block; }
+    .user-meta      { display: block; }
+
+    .nav-item {
+        justify-content: flex-start;
+        padding-left: 12px;
+        padding-right: 12px;
+    }
+
+    .user-chip {
+        justify-content: flex-start;
+        padding: 8px;
+    }
+
+    .collapse-btn {
+        margin-left: auto;
+    }
+
+    .sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 1039;
+        background: rgba(17, 24, 39, .45);
+        opacity: 0;
+        visibility: hidden;
+        transition: opacity .22s ease, visibility .22s ease;
+    }
+
+    .app.sidebar-open .sidebar-backdrop {
+        opacity: 1;
+        visibility: visible;
+    }
+
+    body.sidebar-locked {
+        overflow: hidden;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sidebar,
+    .sidebar-backdrop {
+        transition: none;
+    }
+}
