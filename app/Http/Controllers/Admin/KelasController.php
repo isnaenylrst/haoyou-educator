@@ -447,20 +447,63 @@ class KelasController extends Controller
     ============================================================ */
     public function index(Request $request)
     {
+        $request->validate([
+            'kategori'  => ['nullable', Rule::in(['hsk', 'reguler', 'private'])],
+            'status'    => ['nullable', Rule::in(['aktif', 'Open', 'Running', 'Completed', 'Closed'])],
+            'jalan'     => ['nullable', Rule::in(['berjalan', 'tidak_berjalan'])],
+            'date_from' => ['nullable', 'date'],
+            'date_to'   => ['nullable', 'date', 'after_or_equal:date_from'],
+        ]);
+
+        // Rentang tanggal pertemuan (dari jurnal mengajar)
+        $inRange = fn ($q) => $q
+            ->when($request->filled('date_from'), fn ($w) => $w->whereDate('session_date', '>=', $request->date_from))
+            ->when($request->filled('date_to'), fn ($w) => $w->whereDate('session_date', '<=', $request->date_to));
+
+        // Filter yang dipakai bersama oleh tabel DAN kartu statistik
+        $applyCommon = function ($q) use ($request, $inRange) {
+            $q->when($request->filled('search'), fn ($w) => $w->where('class_name', 'like', '%' . $request->search . '%'))
+              ->when($request->filled('teacher_id'), fn ($w) => $w->where('teacher_id', $request->teacher_id))
+              // "Ada yang berjalan / tidak berjalan" (jurnal guru), dalam rentang tanggal kalau diisi
+              ->when($request->filled('jalan'), function ($w) use ($request, $inRange) {
+                  $status = $request->jalan === 'berjalan' ? 'Conducted' : 'Cancelled';
+
+                  $w->whereIn('id', TeachingJournal::query()
+                      ->select('class_id')
+                      ->where('class_status', $status)
+                      ->tap($inRange));
+              })
+              // hanya rentang tanggal (tanpa pilihan berjalan/tidak): kelas yang punya jurnal di rentang itu
+              ->when(
+                  ! $request->filled('jalan') && ($request->filled('date_from') || $request->filled('date_to')),
+                  fn ($w) => $w->whereIn('id', TeachingJournal::query()->select('class_id')->tap($inRange))
+              );
+
+            return $q;
+        };
+
+        // Kategori: HSK (program bernama HSK), Reguler (program lain, mis. Daily Activity), Private
+        $applyKategori = function ($q, ?string $kategori) {
+            return match ($kategori) {
+                'hsk'     => $q->whereHas('programPackage.program', fn ($p) => $p->where('program_name', 'like', '%hsk%')),
+                'reguler' => $q->whereNotNull('program_package_id')
+                    ->whereDoesntHave('programPackage.program', fn ($p) => $p->where('program_name', 'like', '%hsk%')),
+                'private' => $q->whereNotNull('private_package_id'),
+                default   => $q,
+            };
+        };
+
         $classes = ClassModel::query()
             ->with(['programPackage.program', 'privatePackage', 'teacher', 'level', 'schedules'])
             ->withCount([
                 'enrollments as students_count' => fn ($q) => $q->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES),
             ])
-            ->when($request->filled('search'), fn ($q) => $q->where('class_name', 'like', '%' . $request->search . '%'))
-            ->when($request->filled('program_id'), fn ($q) => $q->whereHas(
-                'programPackage',
-                fn ($p) => $p->where('program_id', $request->program_id)
-            ))
-            ->when($request->type === 'Reguler', fn ($q) => $q->whereNotNull('program_package_id'))
-            ->when($request->type === 'Private', fn ($q) => $q->whereNotNull('private_package_id'))
-            ->when($request->filled('teacher_id'), fn ($q) => $q->where('teacher_id', $request->teacher_id))
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+            ->tap($applyCommon)
+            ->tap(fn ($q) => $applyKategori($q, $request->kategori))
+            // status "aktif" = Open + Running (dipakai kartu statistik)
+            ->when($request->filled('status'), fn ($q) => $request->status === 'aktif'
+                ? $q->whereIn('status', self::ACTIVE_STATUSES)
+                : $q->where('status', $request->status))
             ->orderByRaw("FIELD(status, 'Running', 'Open', 'Completed', 'Closed')")
             ->orderBy('class_name')
             ->paginate(10)
@@ -471,6 +514,16 @@ class KelasController extends Controller
             ->whereIn('class_id', $classes->pluck('id'))
             ->where('class_status', 'Conducted')
             ->selectRaw('class_id, COUNT(DISTINCT COALESCE(class_session_id, id)) AS done, MAX(session_date) AS last_date')
+            ->groupBy('class_id')
+            ->get()
+            ->keyBy('class_id');
+
+        // ---- Pertemuan yang tidak berjalan (jurnal guru: Tidak Berjalan), mengikuti rentang tanggal ----
+        $cancelledCounts = TeachingJournal::query()
+            ->whereIn('class_id', $classes->pluck('id'))
+            ->where('class_status', 'Cancelled')
+            ->tap($inRange)
+            ->selectRaw('class_id, COUNT(DISTINCT COALESCE(class_session_id, id)) AS total, MAX(session_date) AS last_date')
             ->groupBy('class_id')
             ->get()
             ->keyBy('class_id');
@@ -488,37 +541,26 @@ class KelasController extends Controller
             ->pluck('class_id')
             ->flip();
 
-        // ---- Statistik: hanya kelas aktif (Open & Running), tidak terpengaruh filter ----
-        $activeClasses = ClassModel::query()
-            ->whereIn('status', self::ACTIVE_STATUSES)
-            ->with('programPackage.program')
-            ->get(['id', 'program_package_id', 'private_package_id']);
+        // ---- Statistik kartu: kelas aktif (Open & Running) yang lolos filter pencarian, guru,
+        // pertemuan, dan tanggal. Kategori & status tidak ikut membatasi kartu supaya tiap kartu
+        // tetap menunjukkan jumlahnya sendiri (kartu itulah yang dipakai memilih kategori). ----
+        $activeBase = fn () => ClassModel::query()
+            ->tap($applyCommon)
+            ->whereIn('status', self::ACTIVE_STATUSES);
 
-        $kelasAktif = $activeClasses->count();
-
-        $kelasPrivate = $activeClasses->whereNotNull('private_package_id')->count();
-
-        $isHsk = fn ($k) => str_contains(strtolower($k->programPackage?->program?->program_name ?? ''), 'hsk');
-
-        $kelasHsk = $activeClasses
-            ->whereNotNull('program_package_id')
-            ->filter($isHsk)
-            ->count();
-
-        $kelasDailyActivity = $activeClasses
-            ->whereNotNull('program_package_id')
-            ->reject($isHsk)
-            ->count();
+        $kelasAktif         = $activeBase()->count();
+        $kelasHsk           = $applyKategori($activeBase(), 'hsk')->count();
+        $kelasDailyActivity = $applyKategori($activeBase(), 'reguler')->count();
+        $kelasPrivate       = $applyKategori($activeBase(), 'private')->count();
 
         // ---- Data untuk filter ----
-        $programs = Program::orderBy('id')->get(['id', 'program_name']);
         $teachers = Teacher::orderBy('name')->get(['id', 'name', 'status']);
 
         return view('admin.kelas.index', compact(
             'classes',
             'meetingProgress',
+            'cancelledCounts',
             'roomMissing',
-            'programs',
             'teachers',
             'kelasAktif',
             'kelasDailyActivity',

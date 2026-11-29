@@ -4,6 +4,28 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.css">
+    <style>
+        .date-range-chip { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+        .date-range-chip > i.fa-calendar { color: #888; }
+        .date-range-chip #dateRange,
+        .date-range-chip .select-chip { width: 190px; min-width: 0; cursor: pointer; }
+
+        /* Semua filter satu baris di layar lebar; pencarian yang mengecil */
+        @media (min-width: 1100px) {
+            #filterForm .toolbar { flex-wrap: nowrap; }
+            #filterForm .toolbar-search { flex: 1 1 140px; min-width: 120px; }
+            #filterForm .toolbar > select.select-chip { flex: 0 1 auto; min-width: 0; max-width: 170px; }
+        }
+        .date-reset { border: 0; background: transparent; color: #888; cursor: pointer; padding: 4px; }
+        .date-reset:hover { color: #dc2626; }
+        .flatpickr-calendar { font-family: inherit; }
+
+        /* Kartu statistik yang bisa diklik */
+        a.stat-card { display:block; text-decoration:none; color:inherit; cursor:pointer; transition:transform .12s, box-shadow .12s; }
+        a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card.is-active { transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+    </style>
 @endpush
 
 @section('content')
@@ -59,42 +81,57 @@
     @endif
 
     {{-- ========================= STATISTIK ========================= --}}
+    @php
+        // Klik kartu = filter kategori + status aktif; klik lagi pada kartu yang sama = lepas filter.
+        // Filter pencarian, guru, pertemuan, dan tanggal ikut terbawa.
+        $cardUrl = fn (array $params) => route('admin.kelas', array_filter(
+            array_merge(request()->only('search', 'teacher_id', 'jalan', 'date_from', 'date_to'), $params),
+            fn ($v) => $v !== null && $v !== ''
+        ));
+        $onAktif    = request('status') === 'aktif';
+        $kategoriNow = request('kategori');
+    @endphp
+
     <div class="stat-row">
-        <div class="stat-card c-yellow">
+        <a class="stat-card c-yellow {{ $onAktif && $kategoriNow === 'reguler' ? 'is-active' : '' }}"
+           href="{{ $cardUrl($onAktif && $kategoriNow === 'reguler' ? [] : ['status' => 'aktif', 'kategori' => 'reguler']) }}">
             <div class="stat-top">
                 <span class="stat-label">Daily Activity</span>
                 <i class="fa-solid fa-child stat-icon"></i>
             </div>
             <div class="stat-value">{{ $kelasDailyActivity }}</div>
             <div class="stat-note">Kelas aktif</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-blue">
+        <a class="stat-card c-blue {{ $onAktif && $kategoriNow === 'hsk' ? 'is-active' : '' }}"
+           href="{{ $cardUrl($onAktif && $kategoriNow === 'hsk' ? [] : ['status' => 'aktif', 'kategori' => 'hsk']) }}">
             <div class="stat-top">
                 <span class="stat-label">HSK</span>
                 <i class="fa-solid fa-language stat-icon"></i>
             </div>
             <div class="stat-value">{{ $kelasHsk }}</div>
             <div class="stat-note">Kelas aktif</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-green">
+        <a class="stat-card c-green {{ $onAktif && $kategoriNow === 'private' ? 'is-active' : '' }}"
+           href="{{ $cardUrl($onAktif && $kategoriNow === 'private' ? [] : ['status' => 'aktif', 'kategori' => 'private']) }}">
             <div class="stat-top">
                 <span class="stat-label">Private</span>
                 <i class="fa-solid fa-user-tie stat-icon"></i>
             </div>
             <div class="stat-value">{{ $kelasPrivate }}</div>
             <div class="stat-note">Kelas aktif</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-red">
+        <a class="stat-card c-red {{ $onAktif && ! $kategoriNow ? 'is-active' : '' }}"
+           href="{{ $cardUrl($onAktif && ! $kategoriNow ? [] : ['status' => 'aktif']) }}">
             <div class="stat-top">
                 <span class="stat-label">Kelas Aktif</span>
                 <i class="fa-solid fa-chalkboard stat-icon"></i>
             </div>
             <div class="stat-value">{{ $kelasAktif }}</div>
             <div class="stat-note">Status Open &amp; Running</div>
-        </div>
+        </a>
     </div>
 
     {{-- ========================= FILTER ========================= --}}
@@ -105,19 +142,11 @@
                 <input type="text" id="searchInput" name="search" value="{{ request('search') }}" placeholder="Cari nama kelas">
             </div>
 
-            <select name="program_id" class="select-chip" onchange="this.form.submit()">
-                <option value="">Semua Program</option>
-                @foreach ($programs as $program)
-                    <option value="{{ $program->id }}" {{ request('program_id') == $program->id ? 'selected' : '' }}>
-                        {{ $program->program_name }}
-                    </option>
-                @endforeach
-            </select>
-
-            <select name="type" class="select-chip" onchange="this.form.submit()">
-                <option value="">Semua Tipe</option>
-                <option value="Reguler" {{ request('type') == 'Reguler' ? 'selected' : '' }}>Reguler</option>
-                <option value="Private" {{ request('type') == 'Private' ? 'selected' : '' }}>Private</option>
+            <select name="kategori" class="select-chip" onchange="this.form.submit()">
+                <option value="">Semua Kategori</option>
+                <option value="hsk" {{ request('kategori') == 'hsk' ? 'selected' : '' }}>HSK</option>
+                <option value="reguler" {{ request('kategori') == 'reguler' ? 'selected' : '' }}>Reguler</option>
+                <option value="private" {{ request('kategori') == 'private' ? 'selected' : '' }}>Private</option>
             </select>
 
             <select name="teacher_id" class="select-chip" onchange="this.form.submit()">
@@ -131,10 +160,29 @@
 
             <select name="status" class="select-chip" onchange="this.form.submit()">
                 <option value="">Semua Status</option>
+                <option value="aktif" {{ request('status') == 'aktif' ? 'selected' : '' }}>Aktif (Open &amp; Running)</option>
                 @foreach (['Open', 'Running', 'Completed', 'Closed'] as $st)
                     <option value="{{ $st }}" {{ request('status') == $st ? 'selected' : '' }}>{{ $st }}</option>
                 @endforeach
             </select>
+
+            <select name="jalan" class="select-chip" onchange="this.form.submit()">
+                <option value="">Semua Pertemuan</option>
+                <option value="berjalan" {{ request('jalan') == 'berjalan' ? 'selected' : '' }}>Ada yang berjalan</option>
+                <option value="tidak_berjalan" {{ request('jalan') == 'tidak_berjalan' ? 'selected' : '' }}>Ada yang tidak berjalan</option>
+            </select>
+
+            <div class="date-range-chip">
+                <i class="fa-regular fa-calendar"></i>
+                <input type="text" id="dateRange" class="select-chip" placeholder="Rentang tanggal pertemuan" autocomplete="off">
+                @if (request('date_from') || request('date_to'))
+                    <button type="button" id="dateReset" class="date-reset" title="Hapus rentang tanggal">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                @endif
+                <input type="hidden" name="date_from" id="dateFrom" value="{{ request('date_from') }}">
+                <input type="hidden" name="date_to" id="dateTo" value="{{ request('date_to') }}">
+            </div>
         </div>
     </form>
 
@@ -145,6 +193,7 @@
                     <th>Kelas</th>
                     <th>Guru</th>
                     <th style="text-align: center; vertical-align: middle;">Pertemuan</th>
+                    <th style="text-align: center; vertical-align: middle;">Dibatalkan</th>
                     <th style="text-align: center; vertical-align: middle;">Kapasitas</th>
                     <th style="text-align: center; vertical-align: middle;">Status</th>
                     <th style="text-align: center; vertical-align: middle;">Aksi</th>
@@ -215,6 +264,18 @@
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">
+                            @php $cc = $cancelledCounts[$kelas->id] ?? null; @endphp
+                            @if ($cc && (int) $cc->total > 0)
+                                <strong style="color:#dc2626;"
+                                        title="Terakhir: {{ \Carbon\Carbon::parse($cc->last_date)->format('d M Y') }}">
+                                    {{ (int) $cc->total }}
+                                </strong>
+                            @else
+                                <span style="color:#aaa;">-</span>
+                            @endif
+                        </td>
+
+                        <td style="text-align: center; vertical-align: middle;">
                             @php $full = $kelas->students_count >= $kelas->capacity; @endphp
                             <span class="{{ $full ? 'capacity-full' : 'capacity-ok' }}">
                                 {{ $kelas->students_count }}/{{ $kelas->capacity }}
@@ -249,7 +310,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" style="text-align:center;padding:50px;color:#888;">
+                        <td colspan="7" style="text-align:center;padding:50px;color:#888;">
                             Belum ada data kelas.
                         </td>
                     </tr>
@@ -318,7 +379,45 @@
 @endsection
 
 @push('scripts')
+<script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/l10n/id.js"></script>
 <script>
+    /* ============================================================
+       FILTER: rentang tanggal (2 bulan, pilih awal lalu akhir)
+    ============================================================ */
+    (function () {
+        const form = document.getElementById('filterForm');
+        const from = document.getElementById('dateFrom');
+        const to   = document.getElementById('dateTo');
+
+        const fp = flatpickr('#dateRange', {
+            mode: 'range',
+            locale: 'id',
+            showMonths: 2,
+            monthSelectorType: 'static',
+            dateFormat: 'Y-m-d',
+            altInput: true,
+            altFormat: 'j M Y',
+            altInputClass: 'select-chip',
+            defaultDate: [from.value, to.value].filter(Boolean),
+            onChange: function (dates, _str, inst) {
+                if (dates.length === 2) {
+                    from.value = inst.formatDate(dates[0], 'Y-m-d');
+                    to.value   = inst.formatDate(dates[1], 'Y-m-d');
+                    form.submit();
+                } else if (dates.length === 0 && (from.value || to.value)) {
+                    from.value = '';
+                    to.value   = '';
+                    form.submit();
+                }
+            },
+        });
+
+        const reset = document.getElementById('dateReset');
+        if (reset) reset.addEventListener('click', function () { fp.clear(); });
+    })();
+
+
     /* ============================================================
        FILTER: pencarian otomatis
     ============================================================ */

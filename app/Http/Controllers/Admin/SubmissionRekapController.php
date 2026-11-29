@@ -38,9 +38,12 @@ class SubmissionRekapController extends Controller
             $bulan = now()->format('Y-m');
         }
 
-        // Base query Admin: Menampilkan SEMUA pengajuan (termasuk Diajukan Kurikulum)
-        $query = Submission::with(['teacher', 'curriculum', 'admin', 'owner'])
-            ->when($status, fn ($q) => $q->where('status', $status))
+        // Status "gabungan" dari kartu Total Pengeluaran / Telah Disetujui
+        $statusDisetujui = ['Disetujui', 'Dibayar', 'Selesai'];
+
+        // Base query Admin: Menampilkan SEMUA pengajuan (termasuk Diajukan Kurikulum),
+        // tanpa filter status supaya angka kartu tidak ikut berubah saat sebuah kartu diklik
+        $base = Submission::with(['teacher', 'curriculum', 'admin', 'owner'])
             ->when($type, fn ($q) => $q->where('type', $type))
             ->when($teacherId, fn ($q) => $q->where('teacher_id', $teacherId))
             ->when($search, function ($q) use ($search) {
@@ -64,24 +67,28 @@ class SubmissionRekapController extends Controller
                 }
             );
 
+        // Tabel: base + filter status (nilai 'disetujui-semua' = Disetujui, Dibayar & Selesai)
+        $query = (clone $base)->when($status, fn ($q) => $status === 'disetujui-semua'
+            ? $q->whereIn('status', $statusDisetujui)
+            : $q->where('status', $status));
+
         // ---------------------------------------------------------------
-        // 4 KARTU RINGKASAN (mengikuti filter yang aktif)
+        // 4 KARTU RINGKASAN (mengikuti periode, jenis, pengaju & pencarian; bukan filter status)
         // ---------------------------------------------------------------
-        $statusDisetujui = ['Disetujui', 'Dibayar', 'Selesai'];
 
         // a. Total Pengeluaran: nominal pengajuan yang sudah disetujui (Disetujui, Dibayar, Selesai)
-        $totalPengeluaran = (float) (clone $query)->whereIn('status', $statusDisetujui)->sum('amount');
+        $totalPengeluaran = (float) (clone $base)->whereIn('status', $statusDisetujui)->sum('amount');
 
         // b. Total Pengajuan: pengajuan yang sudah lolos ACC Kurikulum
-        $totalPengajuan = (clone $query)
+        $totalPengajuan = (clone $base)
             ->whereIn('status', array_merge(['Review Admin', 'Review Owner'], $statusDisetujui))
             ->count();
 
         // c. Perlu Review Owner
-        $perluReviewOwner = (clone $query)->where('status', 'Review Owner')->count();
+        $perluReviewOwner = (clone $base)->where('status', 'Review Owner')->count();
 
         // d. Telah Disetujui
-        $telahDisetujui = (clone $query)->whereIn('status', $statusDisetujui)->count();
+        $telahDisetujui = (clone $base)->whereIn('status', $statusDisetujui)->count();
 
         // Label periode untuk ditampilkan di atas kartu
         if ($dateFrom || $dateTo) {

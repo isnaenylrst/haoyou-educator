@@ -4,6 +4,35 @@
 
 @push('styles')
     <link rel="stylesheet" href="{{ asset('css/admin/index.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
+    <style>
+        /* ---- Stat card yang bisa diklik ---- */
+        a.stat-card { display:block; text-decoration:none; color:inherit; cursor:pointer; transition:transform .12s, box-shadow .12s; }
+        a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
+        a.stat-card:focus-visible { outline: 2px solid var(--primary, #f26a1b); outline-offset: 2px; }
+        a.stat-card.is-active { transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+
+        /* ---- Filter tanggal (range) ---- */
+        .date-range { position: relative; display: inline-flex; align-items: center; min-width: 250px; }
+        .date-range i { position: absolute; left: 14px; color: #64748b; pointer-events: none; font-size: 14px; }
+        .date-range input { width: 100%; padding-left: 38px; cursor: pointer; background: #fff; }
+        .date-range input:focus, .date-range input.active { outline: none; border-color: var(--primary, #f26a1b); }
+
+        .flatpickr-calendar { border-radius: 14px; box-shadow: 0 12px 32px rgba(15, 23, 42, .14); border: 1px solid #e5e7eb; font-family: inherit; padding: 8px 6px; }
+        .flatpickr-calendar:before, .flatpickr-calendar:after { display: none; }
+        .flatpickr-months .flatpickr-month { height: 40px; }
+        .flatpickr-current-month { font-size: 112%; }
+        .flatpickr-current-month .cur-month { font-weight: 700; }
+        span.flatpickr-weekday { font-weight: 600; color: #64748b; }
+        .flatpickr-day { border-radius: 50%; max-width: 40px; height: 40px; line-height: 40px; }
+        .flatpickr-day.today { border-color: #94a3b8; }
+        .flatpickr-day.selected, .flatpickr-day.startRange, .flatpickr-day.endRange {
+            background: var(--primary, #f26a1b); border-color: var(--primary, #f26a1b); color: #fff; }
+        .flatpickr-day.inRange { background: #fff1e8; border-color: #fff1e8; box-shadow: -5px 0 0 #fff1e8, 5px 0 0 #fff1e8; }
+        .flatpickr-day.selected.startRange + .endRange:not(:nth-child(7n+1)),
+        .flatpickr-day.startRange.startRange + .endRange:not(:nth-child(7n+1)),
+        .flatpickr-day.endRange.startRange + .endRange:not(:nth-child(7n+1)) { box-shadow: -10px 0 0 var(--primary, #f26a1b); }
+    </style>
 @endpush
 
 @section('content')
@@ -19,6 +48,10 @@
             ? 'Private'
             : ($class?->programPackage?->program?->program_name ?? $class?->level?->program?->program_name ?? '-');
         $keepQuery = request()->except('page', 'tab');
+        // Query untuk kartu statistik: pertahankan periode / laoshi / pencarian, buang filter status
+        $cardQuery = request()->except('page', 'tab', 'class_status', 'ketepatan');
+        $cardLink  = fn (string $cardTab, array $extra = []) => route('admin.jurnal-mengajar', array_merge($cardQuery, ['tab' => $cardTab], $extra));
+        $noStatusFilter = ! request('class_status') && ! request('ketepatan');
     @endphp
 
     <div class="dashboard-header">
@@ -36,41 +69,49 @@
 
     {{-- ========================= STATISTIK ========================= --}}
     <div class="stat-row">
-        <div class="stat-card c-green">
+        <a href="{{ $cardLink('masuk') }}"
+           class="stat-card c-green {{ $tab === 'masuk' && $noStatusFilter ? 'is-active' : '' }}"
+           title="Lihat semua jurnal masuk">
             <div class="stat-top">
                 <span class="stat-label">Jurnal Masuk</span>
                 <i class="fa-solid fa-book-open stat-icon"></i>
             </div>
             <div class="stat-value">{{ $stats['masuk'] }}</div>
             <div class="stat-note">Pada periode yang dipilih</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-blue">
+        <a href="{{ $cardLink('masuk', ['class_status' => 'Conducted']) }}"
+           class="stat-card c-blue {{ $tab === 'masuk' && request('class_status') === 'Conducted' ? 'is-active' : '' }}"
+           title="Lihat jurnal kelas yang terlaksana">
             <div class="stat-top">
                 <span class="stat-label">Kelas Terlaksana</span>
                 <i class="fa-solid fa-chalkboard-user stat-icon"></i>
             </div>
             <div class="stat-value">{{ $stats['conducted'] }}</div>
             <div class="stat-note">{{ $stats['not_conducted'] }} dibatalkan / dijadwal ulang</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-red">
+        <a href="{{ $cardLink('belum') }}"
+           class="stat-card c-red {{ $tab === 'belum' ? 'is-active' : '' }}"
+           title="Lihat sesi yang jurnalnya belum diisi">
             <div class="stat-top">
                 <span class="stat-label">Belum Diisi</span>
                 <i class="fa-solid fa-circle-exclamation stat-icon"></i>
             </div>
             <div class="stat-value">{{ $stats['belum'] }}</div>
             <div class="stat-note">Sesi sudah lewat, jurnal kosong</div>
-        </div>
+        </a>
 
-        <div class="stat-card c-yellow">
+        <a href="{{ $cardLink('belum') }}#laoshi-tertunggak"
+           class="stat-card c-yellow"
+           title="Lihat laoshi yang perlu diingatkan">
             <div class="stat-top">
                 <span class="stat-label">Laoshi Tertunggak</span>
                 <i class="fa-solid fa-user-clock stat-icon"></i>
             </div>
             <div class="stat-value">{{ $stats['teachers_late'] }}</div>
             <div class="stat-note">Perlu diingatkan</div>
-        </div>
+        </a>
     </div>
 
     {{-- ========================= FILTER ========================= --}}
@@ -83,10 +124,13 @@
                 <input type="text" id="searchInput" name="search" value="{{ request('search') }}" placeholder="Cari nama kelas">
             </div>
 
-            <input type="date" name="from" value="{{ $from->toDateString() }}" max="{{ now()->toDateString() }}"
-                   class="select-chip" title="Dari tanggal" onchange="this.form.submit()">
-            <input type="date" name="to" value="{{ $to->toDateString() }}" max="{{ now()->toDateString() }}"
-                   class="select-chip" title="Sampai tanggal" onchange="this.form.submit()">
+            {{-- Filter tanggal: satu kalender rentang (from & to dikirim lewat input hidden) --}}
+            <div class="date-range">
+                <i class="fa-regular fa-calendar"></i>
+                <input type="text" id="dateRange" class="select-chip" placeholder="Pilih rentang tanggal" readonly>
+                <input type="hidden" name="from" id="dateFrom" value="{{ $from->toDateString() }}">
+                <input type="hidden" name="to" id="dateTo" value="{{ $to->toDateString() }}">
+            </div>
 
             <select name="teacher_id" class="select-chip" onchange="this.form.submit()">
                 <option value="">Semua Laoshi</option>
@@ -111,11 +155,6 @@
                     <option value="tepat" {{ request('ketepatan') === 'tepat' ? 'selected' : '' }}>Tepat Waktu</option>
                 </select>
             @endif
-
-            <a href="{{ route('admin.jurnal-mengajar', ['tab' => $tab]) }}" class="btn">
-                <i class="fa-solid fa-rotate-right"></i>
-                Reset
-            </a>
         </div>
     </form>
 
@@ -270,7 +309,7 @@
     @if ($tab === 'belum')
 
         @if ($byTeacher->isNotEmpty())
-            <div class="card x-summary">
+            <div class="card x-summary" id="laoshi-tertunggak">
                 <div class="x-summary-title"><i class="fa-solid fa-bell"></i> Laoshi dengan jurnal tertunggak</div>
                 <div class="x-summary-list">
                     @foreach ($byTeacher as $row)
@@ -437,7 +476,42 @@
 @endsection
 
 @push('scripts')
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/l10n/id.js"></script>
     <script>
+        (function () {
+            const filterForm = document.getElementById('filterForm');
+            const fromInput = document.getElementById('dateFrom');
+            const toInput = document.getElementById('dateTo');
+            const fmt = (d) => flatpickr.formatDate(d, 'Y-m-d');
+
+            flatpickr('#dateRange', {
+                mode: 'range',
+                locale: 'id',
+                showMonths: window.innerWidth >= 768 ? 2 : 1,
+                dateFormat: 'Y-m-d',
+                altInput: true,
+                altFormat: 'd M Y',
+                maxDate: 'today',
+                defaultDate: [fromInput.value, toInput.value],
+                onReady: (sel, str, fp) => {
+                    fp.altInput.classList.add('select-chip');
+                    fp.altInput.placeholder = 'Pilih rentang tanggal';
+                    fp.altInput.readOnly = true;
+                },
+                onClose: (selected) => {
+                    if (selected.length === 0) return;
+                    const start = selected[0];
+                    const end = selected[1] || selected[0];
+                    const f = fmt(start), t = fmt(end);
+                    if (f === fromInput.value && t === toInput.value) return;
+                    fromInput.value = f;
+                    toInput.value = t;
+                    filterForm.submit();
+                },
+            });
+        })();
+
         (function () {
             const searchInput = document.getElementById('searchInput');
             const filterForm = document.getElementById('filterForm');
