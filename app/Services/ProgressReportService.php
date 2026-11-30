@@ -12,6 +12,14 @@ class ProgressReportService
     public const GRACE_DAYS = 3;
 
     /**
+     * Penguncian setelah batas H+3.
+     *  false = guru TETAP bisa membuat/mengedit/mengirim report walau sudah lewat batas;
+     *          keterlambatan hanya ditandai (label "Lewat batas") dan diingatkan lewat notifikasi.
+     *  true  = perilaku lama: lewat H+3 form terkunci sampai Kurikulum membuka kembali.
+     */
+    public const LOCK_AFTER_DEADLINE = false;
+
+    /**
      * Progress report pertemuan terakhir harus sudah TAMPIL DI SISWA paling lambat H + 2 hari.
      * Hanya dipakai untuk notifikasi pengingat ke guru (tidak ada penguncian, GRACE_DAYS tidak berubah).
      */
@@ -67,6 +75,12 @@ class ProgressReportService
         $deadline = self::deadline($classId, $report);
 
         return $deadline !== null && now()->gt($deadline);
+    }
+
+    /** Terkunci hanya bila penguncian aktif DAN sudah lewat batas. */
+    public static function isLocked(int $classId, ?ProgressReport $report = null): bool
+    {
+        return self::LOCK_AFTER_DEADLINE && self::isPastDeadline($classId, $report);
     }
 
     /** Sertifikat otomatis tersedia: ada report yang di-ACC dan kelas sudah selesai. */

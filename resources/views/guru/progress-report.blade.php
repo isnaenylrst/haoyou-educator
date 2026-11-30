@@ -102,7 +102,7 @@
 
                                                 @if(!empty($templateMissing))
                             <span class="btn btn-secondary btn-sm disabled">Menunggu template Kurikulum</span>
-                        @elseif($s->is_late)
+                        @elseif($s->is_locked)
                             <span class="btn btn-secondary btn-sm disabled">Terkunci (lewat H+3)</span>
                         @else
                                                     @if($s->report && $s->report->status === 'Submitted')
