@@ -102,6 +102,16 @@ class ProgressReportController extends Controller
             . '. Hubungi Kurikulum untuk membuka kembali.';
     }
 
+    /** Pesan peringatan lunak (tidak mengunci) saat sudah lewat batas H+3. */
+    private function lateWarning(int $classId, ?ProgressReport $report): string
+    {
+        $deadline = ProgressReportService::deadline($classId, $report);
+
+        return 'Progress report ini sudah melewati batas H+' . ProgressReportService::GRACE_DAYS
+            . ' (' . optional($deadline)->translatedFormat('d M Y') . '). Tetap bisa diisi dan dikirim, '
+            . 'tapi mohon segera selesaikan agar bisa di-ACC dan tampil di siswa.';
+    }
+
     public function index(Request $request)
     {
         $teacher = $this->teacher();
@@ -125,6 +135,7 @@ class ProgressReportController extends Controller
                         ? null
                         : ProgressReportService::deadline($classId, $row->report);
                     $row->is_late = $row->deadline && now()->gt($row->deadline);
+                    $row->is_locked = $row->is_late && ProgressReportService::LOCK_AFTER_DEADLINE;
 
                     $row->certificate_ready = ProgressReportService::certificateEligible((object) [
                         'id'       => $row->enrollment_id,
@@ -277,9 +288,12 @@ class ProgressReportController extends Controller
 
         $deadline = ProgressReportService::deadline($e->class_id, $report);
         $isLate = $deadline && now()->gt($deadline);
+        $isLocked = $isLate && ProgressReportService::LOCK_AFTER_DEADLINE;
 
         $template = ProgressReportTemplate::forClass($e->class_id);
-        $notice = $isLate ? $this->deadlineMessage($e->class_id, $report) : ($report?->review_note ? 'Dikembalikan Kurikulum: ' . $report->review_note : null);
+        $notice = $isLocked
+            ? $this->deadlineMessage($e->class_id, $report)
+            : ($isLate ? $this->lateWarning($e->class_id, $report) : ($report?->review_note ? 'Dikembalikan Kurikulum: ' . $report->review_note : null));
         if (!$template && !$notice) {
             $notice = 'Kurikulum belum membuat template Learning Materials untuk program kelas ini, jadi kolom Learning Materials masih bisa Anda isi sendiri.';
         }
@@ -301,8 +315,8 @@ class ProgressReportController extends Controller
             'achievementHtml'        => array_key_exists('achievement_page', $h) ? (string) $h['achievement_page'] : ProgressReportDocument::defaultAchievementHtml(),
             'defaultAchievementHtml' => ProgressReportDocument::defaultAchievementHtml(),
             'report'     => $report,
-            'canDraft'   => !$isLate,
-            'canSubmit'  => !$isLate,
+            'canDraft'   => !$isLocked,
+            'canSubmit'  => !$isLocked,
             'notice'     => $notice,
             'deleteUrl'  => ($report && $report->exists && $report->status === 'Draft') ? route('teacher.progress-report.destroy', $report) : null,
         ]);
@@ -322,7 +336,7 @@ class ProgressReportController extends Controller
             return back()->with('error', 'Report sudah diajukan; tunggu review Kurikulum.');
         }
 
-        if (ProgressReportService::isPastDeadline($e->class_id, $report->exists ? $report : null)) {
+        if (ProgressReportService::isLocked($e->class_id, $report->exists ? $report : null)) {
             return back()->withInput()->with('error', $this->deadlineMessage($e->class_id, $report->exists ? $report : null));
         }
 
