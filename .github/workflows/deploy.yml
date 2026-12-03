@@ -1,0 +1,92 @@
+name: CI/CD Haoyou Educator
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-haoyou-educator
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Test Aplikasi (CI)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: mbstring, xml, zip, gd, curl, sqlite3, pdo_sqlite, bcmath, intl
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.lock') }}
+          restore-keys: |
+            composer-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Siapkan .env testing
+        run: |
+          printf "APP_NAME=HaoyouEducator\nAPP_ENV=testing\nAPP_KEY=\n" > .env
+          php artisan key:generate
+
+      - name: Jalankan PHPUnit / Artisan Test
+        run: php artisan test
+
+  deploy:
+    name: Deploy ke VPS (CD)
+    needs: ci
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Deploy via SSH ke VPS
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script_stop: true
+          script: |
+            set -e
+            cd /var/www/haoyou-educator
+
+            git config --global --add safe.directory /var/www/haoyou-educator
+
+            # Masuk maintenance mode agar user aman saat update, dan pastikan selalu kembali up jika gagal
+            php artisan down --retry=60 || true
+            trap 'php artisan up || true' EXIT
+
+            # Ambil kode terbaru dari GitHub branch main (.env & storage aman karena ada di .gitignore)
+            git fetch origin main
+            git reset --hard origin/main
+
+            # Install dependency PHP production
+            COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+
+            # Migrasi database & refresh cache
+            php artisan migrate --force
+            php artisan storage:link || true
+            php artisan optimize:clear
+            php artisan optimize
+
+            # Perbaiki ownership & permission untuk Apache
+            chown -R www-data:www-data /var/www/haoyou-educator
+            chmod -R 775 /var/www/haoyou-educator/storage /var/www/haoyou-educator/bootstrap/cache
+
+            php artisan up
+            trap - EXIT
