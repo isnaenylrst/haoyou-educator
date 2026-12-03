@@ -476,6 +476,7 @@ class GuruFeaturesAndAttendanceFeatureTest extends TestCase
             'end_time'            => '11:30',
             'focus_materials'     => ['Listening', 'Speaking'],
             'session_date'        => '2026-11-20',
+            'location'            => 'Di Haoyou',
             'class_running'       => 'Berjalan',
             'is_substitute'       => 'Tidak',
             'meeting_number'      => 1,
@@ -638,6 +639,9 @@ class GuruFeaturesAndAttendanceFeatureTest extends TestCase
 
     public function test_riwayat_pengajuan_keeps_completed_submissions_for_kurikulum_and_guru(): void
     {
+        // Kunci tanggal di pertengahan bulan supaya now()->subDays(3) selalu berada di bulan yang sama dengan now()
+        $this->travelTo(Carbon::parse('2026-11-20 10:00:00'));
+
         $report = ProgressReport::create([
             'student_id'      => $this->student->id,
             'teacher_id'      => $this->teacher->id,

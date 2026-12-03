@@ -434,6 +434,7 @@ class ScheduleRescheduleSyncTest extends TestCase
                 'meeting_number'      => 1,
                 'start_time'          => '10:00',
                 'end_time'            => '11:30',
+                'location'            => 'Di Haoyou',
                 'class_running'       => 'Berjalan',
                 'focus_materials'     => ['Pinyin'],
                 'material_taught'     => 'Pengenalan nada',

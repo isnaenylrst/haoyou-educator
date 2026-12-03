@@ -504,7 +504,11 @@ class KelasController extends Controller
             ->when($request->filled('status'), fn ($q) => $request->status === 'aktif'
                 ? $q->whereIn('status', self::ACTIVE_STATUSES)
                 : $q->where('status', $request->status))
-            ->orderByRaw("FIELD(status, 'Running', 'Open', 'Completed', 'Closed')")
+            ->orderByRaw(
+                DB::getDriverName() === 'mysql'
+                    ? "FIELD(status, 'Running', 'Open', 'Completed', 'Closed')"
+                    : "CASE status WHEN 'Running' THEN 1 WHEN 'Open' THEN 2 WHEN 'Completed' THEN 3 WHEN 'Closed' THEN 4 ELSE 5 END"
+            )
             ->orderBy('class_name')
             ->paginate(10)
             ->withQueryString();

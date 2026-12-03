@@ -41,7 +41,7 @@ class RetentionService
         $rows = ClassEnrollment::query()
             ->whereIn('status', ['Active', 'Completed'])
             ->whereHas('class', fn ($q) => $q->whereBetween('end_date', [$from, $to]))
-            ->with(['class', 'student', 'programPackage', 'privatePackage'])
+            ->with(['class.teacher', 'student', 'programPackage', 'privatePackage'])
             ->get();
 
         if ($teacherId !== null) {
@@ -120,7 +120,28 @@ class RetentionService
 
     public function monthly(Carbon $start, Carbon $end): array
     {
-        $rows = $this->finishedEnrollments($start, $end);
+        return $this->summarize($this->finishedEnrollments($start, $end));
+    }
+
+    /**
+     * Laporan retention lengkap (ringkasan, per guru, dan per kelas) untuk rentang tanggal.
+     * Dipakai Monitoring Kurikulum agar angkanya selalu konsisten dengan Admin -> Retention.
+     *
+     * @return array{summary: array, teachers: Collection, classes: Collection}
+     */
+    public function report(Carbon $from, Carbon $to): array
+    {
+        $rows = $this->finishedEnrollments($from, $to);
+
+        return [
+            'summary'  => $this->summarize($rows),
+            'teachers' => $this->rankTeachers($rows, $from, $to),
+            'classes'  => $this->perClass($rows),
+        ];
+    }
+
+    private function summarize(Collection $rows): array
+    {
         $done = $rows->count();
         $cont = $rows->where('continued', true)->count();
 
@@ -189,8 +210,12 @@ class RetentionService
 
     public function perTeacher(Carbon $start, Carbon $end): Collection
     {
-        $rows = $this->finishedEnrollments($start, $end)
-            ->groupBy(fn ($e) => (int) ($e->class->teacher_id ?? 0));
+        return $this->rankTeachers($this->finishedEnrollments($start, $end), $start, $end);
+    }
+
+    private function rankTeachers(Collection $rows, Carbon $start, Carbon $end): Collection
+    {
+        $grouped = $rows->groupBy(fn ($e) => (int) ($e->class->teacher_id ?? 0));
 
         $meetings = TeachingJournal::where(self::TAUGHT_COLUMN, self::TAUGHT_VALUE)
             ->whereBetween('session_date', [
@@ -202,24 +227,48 @@ class RetentionService
 
         $maxLoad = max($meetings->max() ?? 0, 1);
 
-        return $rows->map(function ($group, $teacherId) use ($meetings, $maxLoad) {
+        return $grouped->map(function ($group, $teacherId) use ($meetings, $maxLoad) {
             $done = $group->count();
             $cont = $group->where('continued', true)->count();
             $rr   = $done ? $cont / $done * 100 : 0;
             $tl   = ($meetings[$teacherId] ?? 0) / $maxLoad * 100;
 
             return [
-                'teacher_id'     => (int) $teacherId,
+                'teacher_id'         => (int) $teacherId,
+                'teacher_name'       => $group->first()->class?->teacher?->name ?? 'Belum ada guru',
+                'selesai'            => $done,
+                'lanjut'             => $cont,
+                'menunggu_bayar'     => $group->where('awaiting_payment', true)->count(),
+                'expired'            => $group->where('expired', true)->count(),
+                'rr'                 => round($rr, 1),
+                'pertemuan'          => $meetings[$teacherId] ?? 0,
+                'tl'                 => round($tl, 1),
+                'score'              => round($rr * 0.7 + $tl * 0.3, 1),
+                'continued_students' => $group->where('continued', true)
+                    ->pluck('student')->filter()->unique('id')->values(),
+            ];
+        })->sortByDesc('score')->values();
+    }
+
+    private function perClass(Collection $rows): Collection
+    {
+        return $rows->groupBy('class_id')->map(function ($group) {
+            $class = $group->first()->class;
+            $done  = $group->count();
+            $cont  = $group->where('continued', true)->count();
+
+            return [
+                'class_id'       => (int) $class->id,
+                'class_name'     => $class->class_name ?? ('Kelas #' . $class->id),
+                'teacher_name'   => $class->teacher?->name ?? 'Belum ada guru',
+                'end_date'       => $class->end_date,
                 'selesai'        => $done,
                 'lanjut'         => $cont,
                 'menunggu_bayar' => $group->where('awaiting_payment', true)->count(),
                 'expired'        => $group->where('expired', true)->count(),
-                'rr'             => round($rr, 1),
-                'pertemuan'      => $meetings[$teacherId] ?? 0,
-                'tl'             => round($tl, 1),
-                'score'          => round($rr * 0.7 + $tl * 0.3, 1),
+                'rate'           => $done ? round($cont / $done * 100, 1) : null,
             ];
-        })->sortByDesc('score')->values();
+        })->sortByDesc('end_date')->values();
     }
 
     /**

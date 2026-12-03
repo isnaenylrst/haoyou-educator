@@ -397,6 +397,6 @@ class CurriculumAndGuruEnhancementsTest extends TestCase
         $res = $this->actingAs($this->guruUser)->get(route('teacher.attendance', ['date' => $sessionDate]));
         $res->assertOk();
         $res->assertSee('Materi Lama');
-        $res->assertSee('Lokasi: -');
+        $res->assertSeeText('Lokasi: -');
     }
 }
