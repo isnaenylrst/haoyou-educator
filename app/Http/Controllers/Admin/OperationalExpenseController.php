@@ -39,7 +39,9 @@ class OperationalExpenseController extends Controller
 {
     public function index(Request $request)
     {
-        $this->authorizeRole(['Admin']);
+        // Owner boleh MELIHAT (read-only). Tombol catat/ubah/hapus disembunyikan
+        // lewat $isAdmin di view, dan aksi tulis tetap Admin-only.
+        $this->authorizeRole(['Admin', 'Owner']);
 
         $status   = $request->query('status');
         $category = $request->query('category');
@@ -56,8 +58,8 @@ class OperationalExpenseController extends Controller
             $bulan = now()->format('Y-m');
         }
 
-        // Base tanpa filter status: angka kartu tidak ikut berubah saat sebuah kartu diklik
         $base = OperationalExpense::query()
+            ->when($status, fn ($q) => $q->where('status', $status))
             ->when($category, fn ($q) => $q->where('category', $category))
             ->when($search, function ($q) use ($search) {
                 $q->where(function ($s) use ($search) {
@@ -78,9 +80,6 @@ class OperationalExpenseController extends Controller
                     });
                 }
             );
-
-        // Tabel: base + filter status
-        $listQuery = (clone $base)->when($status, fn ($q) => $q->where('status', $status));
 
         // Kartu ringkasan: yang dihitung sebagai pengeluaran hanya yang sudah Disetujui Owner
         $totalDisetujui = (float) (clone $base)->where('status', 'Disetujui')->sum('amount');
@@ -111,7 +110,7 @@ class OperationalExpenseController extends Controller
         // Yang menunggu Owner ditaruh paling atas
         $order = "CASE status WHEN 'Menunggu Owner' THEN 1 WHEN 'Ditolak' THEN 2 WHEN 'Disetujui' THEN 3 ELSE 99 END";
 
-        $expenses = (clone $listQuery)
+        $expenses = (clone $base)
             ->with(['creator', 'owner'])
             ->orderByRaw($order)
             ->latest('date')
