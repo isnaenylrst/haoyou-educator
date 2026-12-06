@@ -25,21 +25,21 @@ class DatabaseSeeder extends Seeder
             ProgramPackageSeeder::class,
             PrivatePackageSeeder::class,
             FollowUpTemplateSeeder::class,
-            // TeacherAvailabilitySeeder::class,
-            // MaterialSeeder::class,
+            TeacherAvailabilitySeeder::class,
+            MaterialSeeder::class,
             MaterialVocabSeeder::class,
             TeacherMaterialSeeder::class,
             DocumentTemplateSeeder::class,
             PrintTemplateSeeder::class,
-            // KurikulumModuleSeeder::class,
-            // VocabWordSeeder::class,             // data kosakata Belajar Vocab
+            KurikulumModuleSeeder::class,
+            VocabWordSeeder::class,             // data kosakata Belajar Vocab
 
             /* ---------------------------------------------------------- */
             /* 2. Siswa ASLI (Data_Siswa.xlsx)                             */
             /*    Butuh: Level, Program*, ProgramPackage, PrivatePackage   */
             /*    CSV: database/seeders/data/riwayat_siswa.csv             */
             /* ---------------------------------------------------------- */
-            RiwayatSiswaSeeder::class,
+            // RiwayatSiswaSeeder::class,
 
             /* ---------------------------------------------------------- */
             /* 3. Data dummy: DIMATIKAN                                    */
@@ -47,21 +47,21 @@ class DatabaseSeeder extends Seeder
             /*    dinyalakan, data dummy bercampur dengan siswa asli.       */
             /*    Hapus komentar hanya untuk demo/testing di database lain. */
             /* ---------------------------------------------------------- */
-            // CandidateStudentSeeder::class,
-            // CandidateStudentAvailableScheduleSeeder::class,
-            // FollowUpSeeder::class,
-            // ClassSeeder::class,
-            // ClassEnrollmentSeeder::class,
-            // StudentSeeder::class,               // diganti RiwayatSiswaSeeder
-            // StudentPointSeeder::class,
-            // ClassScheduleSeeder::class,
-            // PaymentSeeder::class,
-            // TeacherLeaveSeeder::class,
-            // TeachingJournalSeeder::class,
-            // ClassSessionSeeder::class,
-            // AttendanceSeeder::class,
-            // ProgressReportSeeder::class,
-            // DocumentSeeder::class,
+            CandidateStudentSeeder::class,
+            CandidateStudentAvailableScheduleSeeder::class,
+            FollowUpSeeder::class,
+            ClassSeeder::class,
+            ClassEnrollmentSeeder::class,
+            StudentSeeder::class,               // diganti RiwayatSiswaSeeder
+            StudentPointSeeder::class,
+            ClassScheduleSeeder::class,
+            PaymentSeeder::class,
+            TeacherLeaveSeeder::class,
+            TeachingJournalSeeder::class,
+            ClassSessionSeeder::class,
+            AttendanceSeeder::class,
+            ProgressReportSeeder::class,
+            DocumentSeeder::class,
         ]);
     }
 }

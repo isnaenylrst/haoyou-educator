@@ -1147,6 +1147,10 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('kelas.create');
         Route::post('/', [KelasController::class, 'store'])
             ->name('kelas.store');
+        Route::delete('/kelas/{id}', [KelasController::class, 'destroy'])
+            ->name('kelas.destroy');
+        Route::delete('/kelas/{id}/students/{enrollment}', [KelasController::class, 'removeStudent'])
+            ->name('kelas.students.destroy');
 
         // BARU: halaman penuh Edit Kelas (+ kelola siswa) dan Ubah Jadwal
         Route::get('/{id}/edit', [KelasController::class, 'edit'])

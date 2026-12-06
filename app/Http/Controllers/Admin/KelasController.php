@@ -27,9 +27,11 @@ use App\Services\ClassSessionService;
 use App\Services\ExtraFeeService;
 use App\Services\TeacherAvailabilityService;
 use App\Services\ClassCapacityService;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -55,6 +57,22 @@ class KelasController extends Controller
 
     /** Ruangan bawaan untuk saran di form kelas dan Ubah Jadwal (Online tidak termasuk). */
     private const BASE_ROOMS = ['Beijing', 'Basement', 'Atas', 'Kaca'];
+
+    /**
+     * Tabel yang punya class_id dengan aturan FK SET NULL / CASCADE: kalau kelas dihapus, kaitannya
+     * putus atau datanya ikut hilang tanpa error. Kelas yang masih punya data di sini tidak boleh dihapus.
+     */
+    private const DELETE_GUARDED_TABLES = [
+        'class_learning_materials'      => 'materi kelas',
+        'class_tasks'                   => 'tugas kelas',
+        'teacher_observations'          => 'data observasi guru',
+        'submissions'                   => 'pengajuan biaya / bahan ajar',
+        'teacher_materials'             => 'bahan ajar guru',
+        'student_learning_requests'     => 'permintaan materi siswa',
+        'consultations'                 => 'data konsultasi',
+        'revision_consultations'        => 'data konsultasi revisi',
+        'curriculum_consultation_slots' => 'slot konsultasi kurikulum',
+    ];
 
     /** Mode kelas. Home Visit = guru datang ke rumah murid (tanpa ruangan, tanpa link online); hanya untuk kelas private. */
     private const MODE_OFFLINE    = 'Offline';
@@ -109,7 +127,8 @@ class KelasController extends Controller
 
         return view('admin.kelas.edit', array_merge(
             $this->formLookups(),
-            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers', 'homeVisitEnrollments')
+            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers', 'homeVisitEnrollments'),
+            ['deleteBlocker' => $this->deleteBlocker($kelas)]
         ));
     }
 
@@ -365,7 +384,22 @@ class KelasController extends Controller
             'privatePackages'       => $privatePackages,
             'roomSuggestions'       => $this->roomSuggestions(),
             'levels'                => $levels,
+            // Jumlah pertemuan per minggu yang diwajibkan tiap paket (dipakai form Tambah & Edit)
+            'programPerWeek'        => $programPackages->mapWithKeys(fn ($p) => [$p->id => $this->meetingsPerWeek($p)]),
+            'privatePerWeek'        => $privatePackages->mapWithKeys(fn ($p) => [$p->id => $this->meetingsPerWeek($p)]),
         ];
+    }
+
+    /**
+     * Berapa kali kelas harus bertemu dalam 1 minggu menurut paketnya:
+     * total pertemuan / (durasi bulan x 4 minggu), dibulatkan, minimal 1.
+     * Contoh: 12 pertemuan / 3 bulan = 1x; 24 pertemuan / 3 bulan = 2x.
+     */
+    private function meetingsPerWeek($package): int
+    {
+        $weeks = max(1, (int) ($package->duration_months ?? 1)) * 4;
+
+        return max(1, (int) round(((int) $package->total_meetings) / $weeks));
     }
 
     /**
@@ -674,6 +708,92 @@ class KelasController extends Controller
         return redirect()->route('admin.kelas')->with('success', 'Kelas berhasil diperbarui.');
     }
 
+    /* ============================================================
+       DESTROY
+       Hanya kelas yang belum punya data "berharga" yang boleh dihapus.
+       Kelas yang sudah dipakai cukup ditutup (status Closed) lewat Edit Kelas.
+    ============================================================ */
+    public function destroy($id)
+    {
+        $kelas = ClassModel::findOrFail($id);
+
+        if ($reason = $this->deleteBlocker($kelas)) {
+            return back()->with('error', $reason);
+        }
+
+        try {
+            DB::transaction(function () use ($kelas) {
+                // Urutan penting: pertemuan merujuk ke jadwal, jadi dihapus lebih dulu
+                ClassTeacherOffer::where('class_id', $kelas->id)->delete();
+                ClassSession::where('class_id', $kelas->id)->delete();
+                $kelas->schedules()->delete();
+                $kelas->delete();
+            });
+        } catch (QueryException $e) {
+            // Jaring pengaman kalau ada tabel lain yang masih merujuk kelas ini
+            report($e);
+
+            return back()->with('error', "Kelas \"{$kelas->class_name}\" masih terhubung dengan data lain sehingga belum bisa dihapus. "
+                . 'Ubah status kelas menjadi "Closed" lewat Edit Kelas.');
+        }
+
+        return redirect()->route('admin.kelas')
+            ->with('success', "Kelas \"{$kelas->class_name}\" berhasil dihapus.");
+    }
+
+    /** Alasan kelas tidak boleh dihapus, atau null kalau aman. */
+    private function deleteBlocker(ClassModel $kelas): ?string
+    {
+        $name = $kelas->class_name;
+        $hint = 'Ubah status kelas menjadi "Closed" lewat Edit Kelas kalau kelas ini tidak dipakai lagi.';
+
+        // class_enrollments.class_id = SET NULL: siswa akan terputus dari kelas tanpa error, jadi harus dikeluarkan dulu
+        $activeStudents = ClassEnrollment::where('class_id', $kelas->id)
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->count();
+
+        if ($activeStudents > 0) {
+            return "Kelas \"{$name}\" masih punya {$activeStudents} siswa. Keluarkan semua siswa lewat panel \"Siswa Kelas\" dulu, "
+                . 'lalu kelas bisa dihapus.';
+        }
+
+        if (ClassEnrollment::where('class_id', $kelas->id)->where('status', 'Completed')->exists()) {
+            return "Kelas \"{$name}\" tidak bisa dihapus karena ada siswa yang sudah menyelesaikannya. {$hint}";
+        }
+
+        $hasJournal = TeachingJournal::where('class_id', $kelas->id)->exists();
+        $hasDone    = ClassSession::where('class_id', $kelas->id)->where('status', 'Completed')->exists();
+
+        if ($hasJournal || $hasDone) {
+            return "Kelas \"{$name}\" tidak bisa dihapus karena sudah punya pertemuan yang berlangsung / jurnal mengajar. {$hint}";
+        }
+
+        $sessionIds = ClassSession::where('class_id', $kelas->id)->pluck('id');
+
+        if ($sessionIds->isNotEmpty()
+            && Payment::withTrashed()->whereIn('class_session_id', $sessionIds)->exists()
+        ) {
+            return "Kelas \"{$name}\" tidak bisa dihapus karena ada pembayaran (mis. Home Visit) pada pertemuannya. {$hint}";
+        }
+
+        // teacher_leaves.class_schedule_id = CASCADE: data izin guru akan hilang
+        $scheduleIds = $kelas->schedules()->pluck('id');
+
+        if ($scheduleIds->isNotEmpty()
+            && TeacherLeave::whereIn('class_schedule_id', $scheduleIds)->exists()
+        ) {
+            return "Kelas \"{$name}\" tidak bisa dihapus karena ada data izin guru pada jadwalnya. {$hint}";
+        }
+
+        foreach (self::DELETE_GUARDED_TABLES as $table => $label) {
+            if (DB::table($table)->where('class_id', $kelas->id)->exists()) {
+                return "Kelas \"{$name}\" tidak bisa dihapus karena masih punya {$label}. {$hint}";
+            }
+        }
+
+        return null;
+    }
+
     /** Pendaftaran siswa di kelas ini yang masih aktif / menunggu kelas, lengkap dengan data siswanya. */
     private function homeVisitEnrollments(ClassModel $kelas)
     {
@@ -792,7 +912,6 @@ class KelasController extends Controller
             'type'          => ['required', Rule::in(['Reguler', 'Private'])],
             'class_name'    => ['required', 'string', 'max:255'],
             'delivery_mode' => ['required', Rule::in(self::DELIVERY_MODES)],
-            'capacity'      => ['required', 'integer', 'min:1', 'max:255'],
             'start_date'    => ['required', 'date'],
             'end_date'      => ['nullable', 'date', 'after_or_equal:start_date'],
             'status'        => [$kelas ? 'required' : 'nullable', Rule::in(['Open', 'Running', 'Completed', 'Closed'])],
@@ -836,7 +955,6 @@ class KelasController extends Controller
         ], [
             'class_name'             => 'nama kelas',
             'delivery_mode'          => 'mode kelas',
-            'capacity'               => 'kapasitas',
             'start_date'             => 'tanggal mulai',
             'end_date'               => 'tanggal selesai',
             'schedules.*.day'        => 'hari',
@@ -868,9 +986,8 @@ class KelasController extends Controller
             $errors['delivery_mode'] = 'Home Visit tidak bisa diaktifkan lewat Edit Kelas. Untuk Home Visit per pertemuan, gunakan "Jadikan Home Visit" di Ubah Jadwal.';
         }
 
-        if ($data['capacity'] > $package->max_students) {
-            $errors['capacity'] = "Kapasitas maksimal untuk paket ini adalah {$package->max_students} siswa.";
-        }
+        // Kapasitas mengikuti paket (min_students / max_students) dan tidak bisa diisi admin
+        $data['capacity'] = (int) $package->max_students;
 
         if ($isPrivate) {
             $data['program_package_id'] = null;
@@ -894,9 +1011,9 @@ class KelasController extends Controller
         if ($kelas) {
             $enrolled = $kelas->enrollments()->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)->count();
 
-            // Kapasitas tidak boleh di bawah jumlah siswa saat ini
+            // Kapasitas kelas = kapasitas paket; siswa yang sudah terdaftar tidak boleh melebihinya
             if ($data['capacity'] < $enrolled) {
-                $errors['capacity'] = "Kapasitas tidak boleh di bawah jumlah siswa saat ini ({$enrolled} siswa).";
+                $errors['capacity'] = "Siswa terdaftar ({$enrolled}) melebihi kapasitas maksimal paket ({$data['capacity']}). Pindahkan siswa terlebih dulu.";
             }
 
             // Kelas hanya boleh dibuka (status Running) kalau siswa sudah memenuhi minimum paket.
@@ -936,6 +1053,18 @@ class KelasController extends Controller
                 if ($a['start_time'] < $b['end_time'] && $b['start_time'] < $a['end_time']) {
                     $errors['schedules'] = "Jadwal {$a['day']} saling bertabrakan.";
                 }
+            }
+        }
+
+        // ---- Jumlah jadwal mingguan harus sesuai paket (mencegah kelas berlangsung jauh lebih lama) ----
+        // Kelas yang sudah punya pertemuan memakai jadwal tersimpan, diubah lewat Ubah Jadwal, jadi dilewati.
+        if (! $lockSchedule && ! isset($errors['schedules'])) {
+            $perWeek = $this->meetingsPerWeek($package);
+            $count   = count($schedules);
+
+            if ($count !== $perWeek) {
+                $errors['schedules'] = "Paket ini {$package->total_meetings} pertemuan dalam {$package->duration_months} bulan, "
+                    . "jadi jadwal mingguan harus {$perWeek} kali per minggu (sekarang {$count}).";
             }
         }
 
@@ -1123,6 +1252,7 @@ class KelasController extends Controller
                 'name'          => $e->student->name,
                 'status'        => $e->status,
                 'schedules'     => $this->formatSchedules($e->student),
+                'remove_blocker' => $this->removeStudentBlocker($kelas, $e),
             ])
             ->values();
 
@@ -1165,6 +1295,8 @@ class KelasController extends Controller
                 'students_count' => $activeCount,
                 'is_full'        => $activeCount >= $kelas->capacity,
             ],
+            // Dipakai halaman Edit untuk mengaktifkan / menonaktifkan tombol Hapus Kelas tanpa muat ulang
+            'delete_blocker' => $this->deleteBlocker($kelas),
             'enrolled' => $enrolled,
             'waiting'  => $waiting,
         ]);
@@ -1295,6 +1427,82 @@ class KelasController extends Controller
         });
 
         return response()->json(['success' => true]);
+    }
+
+    /* ============================================================
+       KELUARKAN SISWA DARI KELAS
+       Siswa kembali ke daftar tunggu (Waiting Class) supaya bisa ditambahkan ke kelas lain.
+       Pembayaran dan paket menempel ke pendaftaran, jadi tidak berubah.
+    ============================================================ */
+    public function removeStudent($id, $enrollmentId)
+    {
+        $kelas = ClassModel::findOrFail($id);
+
+        DB::transaction(function () use ($kelas, $enrollmentId) {
+            // Kunci baris kelas supaya tidak bentrok dengan penambahan siswa di saat yang sama
+            ClassModel::where('id', $kelas->id)->lockForUpdate()->first();
+
+            $enrollment = ClassEnrollment::where('class_id', $kelas->id)->findOrFail($enrollmentId);
+
+            if ($reason = $this->removeStudentBlocker($kelas, $enrollment)) {
+                throw ValidationException::withMessages(['enrollment' => $reason]);
+            }
+
+            $enrollment->forceFill([
+                'class_id' => null,
+                'status'   => 'Waiting Class',
+                // Catatan "tengah kelas" hanya berlaku untuk kelas yang ditinggalkan
+                'notes'    => $enrollment->notes === 'Daftar di tengah kelas' ? null : $enrollment->notes,
+            ])->save();
+        });
+
+        return response()->json(['success' => true]);
+    }
+
+    /** Alasan siswa belum boleh dikeluarkan dari kelas, atau null kalau boleh. */
+    private function removeStudentBlocker(ClassModel $kelas, ClassEnrollment $enrollment): ?string
+    {
+        if ($enrollment->status === 'Completed') {
+            return 'Siswa sudah menyelesaikan kelas ini, riwayatnya harus tetap di kelas.';
+        }
+
+        // Absensi: riwayat belajar tidak boleh terlepas dari kelasnya
+        if (Schema::hasTable('attendances')) {
+            $enrollmentColumn = collect(['class_enrollment_id', 'enrollment_id'])
+                ->first(fn ($c) => Schema::hasColumn('attendances', $c));
+
+            if ($enrollmentColumn) {
+                $hasAttendance = DB::table('attendances')->where($enrollmentColumn, $enrollment->id)->exists();
+            } elseif (Schema::hasColumn('attendances', 'student_id') && Schema::hasColumn('attendances', 'teaching_journal_id')) {
+                $hasAttendance = DB::table('attendances')
+                    ->join('teaching_journals', 'teaching_journals.id', '=', 'attendances.teaching_journal_id')
+                    ->where('teaching_journals.class_id', $kelas->id)
+                    ->where('attendances.student_id', $enrollment->student_id)
+                    ->exists();
+            } else {
+                // Struktur absensi tidak dikenali: aman, blokir bila kelas sudah punya jurnal
+                $hasAttendance = TeachingJournal::where('class_id', $kelas->id)->exists();
+            }
+
+            if ($hasAttendance) {
+                return 'Siswa sudah punya absensi di kelas ini.';
+            }
+        }
+
+        // Pembayaran Home Visit / biaya pertemuan yang terkait pertemuan kelas ini
+        $paymentColumn = collect(['class_enrollment_id', 'enrollment_id'])
+            ->first(fn ($c) => Schema::hasColumn('payments', $c));
+
+        if ($paymentColumn
+            && Payment::withTrashed()
+                ->where($paymentColumn, $enrollment->id)
+                ->whereIn('class_session_id', ClassSession::where('class_id', $kelas->id)->select('id'))
+                ->exists()
+        ) {
+            return 'Ada pembayaran Home Visit / pertemuan di kelas ini untuk siswa tersebut.';
+        }
+
+        return null;
     }
 
     /* ============================================================
