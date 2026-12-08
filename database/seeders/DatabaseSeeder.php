@@ -47,21 +47,21 @@ class DatabaseSeeder extends Seeder
             /*    dinyalakan, data dummy bercampur dengan siswa asli.       */
             /*    Hapus komentar hanya untuk demo/testing di database lain. */
             /* ---------------------------------------------------------- */
-            CandidateStudentSeeder::class,
-            CandidateStudentAvailableScheduleSeeder::class,
-            FollowUpSeeder::class,
-            ClassSeeder::class,
-            ClassEnrollmentSeeder::class,
-            StudentSeeder::class,               // diganti RiwayatSiswaSeeder
-            StudentPointSeeder::class,
-            ClassScheduleSeeder::class,
-            PaymentSeeder::class,
-            TeacherLeaveSeeder::class,
-            TeachingJournalSeeder::class,
-            ClassSessionSeeder::class,
-            AttendanceSeeder::class,
-            ProgressReportSeeder::class,
-            DocumentSeeder::class,
+            // CandidateStudentSeeder::class,
+            // CandidateStudentAvailableScheduleSeeder::class,
+            // FollowUpSeeder::class,
+            // ClassSeeder::class,
+            // ClassEnrollmentSeeder::class,
+            // StudentSeeder::class,               // diganti RiwayatSiswaSeeder
+            // StudentPointSeeder::class,
+            // ClassScheduleSeeder::class,
+            // PaymentSeeder::class,
+            // TeacherLeaveSeeder::class,
+            // TeachingJournalSeeder::class,
+            // ClassSessionSeeder::class,
+            // AttendanceSeeder::class,
+            // ProgressReportSeeder::class,
+            // DocumentSeeder::class,
         ]);
     }
 }
