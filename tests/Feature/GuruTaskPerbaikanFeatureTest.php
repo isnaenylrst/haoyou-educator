@@ -90,7 +90,6 @@ class GuruTaskPerbaikanFeatureTest extends TestCase
             'category_id'      => $category->id,
             'level_id'         => $progLevel->id,
             'package_name'     => 'Paket Reguler Dasar',
-            'class_type'       => 'Group',
             'duration_minutes' => 60,
             'total_meetings'   => 12,
             'min_students'     => 1,
