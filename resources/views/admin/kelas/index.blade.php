@@ -25,6 +25,9 @@
         a.stat-card { display:block; text-decoration:none; color:inherit; cursor:pointer; transition:transform .12s, box-shadow .12s; }
         a.stat-card:hover { transform:translateY(-2px); box-shadow:0 6px 16px rgba(0,0,0,.08); }
         a.stat-card.is-active { transform: translateY(-2px) scale(1.03); outline-offset:-2px; }
+
+        /* Ikon kolom Aksi: tepat di tengah, sejajar dengan tulisan "Aksi" */
+        .row-actions { display: flex; align-items: center; justify-content: center; gap: 6px; }
     </style>
 @endpush
 

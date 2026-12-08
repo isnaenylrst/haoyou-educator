@@ -25,14 +25,14 @@ class DatabaseSeeder extends Seeder
             ProgramPackageSeeder::class,
             PrivatePackageSeeder::class,
             FollowUpTemplateSeeder::class,
-            // TeacherAvailabilitySeeder::class,
-            // MaterialSeeder::class,
+            TeacherAvailabilitySeeder::class,
+            MaterialSeeder::class,
             MaterialVocabSeeder::class,
             TeacherMaterialSeeder::class,
             DocumentTemplateSeeder::class,
             PrintTemplateSeeder::class,
-            // KurikulumModuleSeeder::class,
-            // VocabWordSeeder::class,             // data kosakata Belajar Vocab
+            KurikulumModuleSeeder::class,
+            VocabWordSeeder::class,             // data kosakata Belajar Vocab
 
             /* ---------------------------------------------------------- */
             /* 2. Siswa ASLI (Data_Siswa.xlsx)                             */

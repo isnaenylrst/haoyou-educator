@@ -23,6 +23,8 @@
 
     @php
         $rupiah = fn ($n) => 'Rp ' . number_format($n, 0, ',', '.');
+        // Nama kelas tanpa nomor urut di belakang (mis. "... #38")
+        $cleanClass = fn ($n) => trim(preg_replace('/\s*#\d+\s*$/u', '', (string) $n));
         $query  = ['dari' => $start->toDateString(), 'sampai' => $end->toDateString()];
 
         $tabs = [
@@ -69,6 +71,9 @@
             <tbody>
                 @forelse ($students as $i => $st)
                     @php
+                        $prevClass = $st['prev_class'] ? $cleanClass($st['prev_class']) : null;
+                        $nextClass = $st['next_class'] ? $cleanClass($st['next_class']) : null;
+
                         [$badge, $label] = match ($st['state']) {
                             'paid'    => ['badge-completed', 'Lanjut & sudah bayar'],
                             'unpaid'  => ['badge-pending',   'Minat lanjut, belum bayar'],
@@ -94,8 +99,8 @@
                         {{-- PROGRAM SEBELUMNYA --}}
                         <td>
                             <div>{{ $st['prev_program'] }}</div>
-                            @if ($st['prev_class'] && $st['prev_class'] !== $st['prev_program'])
-                                <div class="sub">{{ $st['prev_class'] }}</div>
+                            @if ($prevClass && $prevClass !== $st['prev_program'])
+                                <div class="sub">{{ $prevClass }}</div>
                             @endif
                             <div class="date-sub">
                                 @if ($st['prev_start'])
@@ -109,8 +114,8 @@
                         <td>
                             @if ($st['next_program'])
                                 <div>{{ $st['next_program'] }}</div>
-                                @if ($st['next_class'] && $st['next_class'] !== $st['next_program'])
-                                    <div class="sub">{{ $st['next_class'] }}</div>
+                                @if ($nextClass && $nextClass !== $st['next_program'])
+                                    <div class="sub">{{ $nextClass }}</div>
                                 @endif
                                 <div class="date-sub">
                                     Daftar {{ $st['next_date']?->translatedFormat('d M Y') ?? '-' }}

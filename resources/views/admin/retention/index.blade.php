@@ -71,7 +71,7 @@
             <div class="stat-value">
                 {{ is_null($summary['rate']) ? '-' : number_format($summary['rate'], 1, ',', '.') . '%' }}
             </div>
-            <div class="stat-note">Siswa lanjut (sudah bayar, maks. 1 bulan setelah kelas berakhir) / siswa selesai</div>
+            <div class="stat-note">Siswa lanjut</div>
         </div>
 
         <div class="stat-card c-red">
@@ -119,9 +119,7 @@
     <div class="card">
         <div class="card-title">Tren Retention - {{ $periodLabel }}</div>
         <div class="card-desc">
-            Retention rate per bulan dari kelas yang berakhir pada rentang tanggal yang dipilih
-            (bulan di luar rentang ditampilkan redup sebagai pembanding).
-            Hanya siswa yang sudah membayar program lanjutannya dalam 1 bulan setelah kelas berakhir yang dihitung lanjut.
+            Siswa dihitung lanjut jika membayar program berikutnya maksimal 1 bulan setelah kelas berakhir.
         </div>
 
         <table>
@@ -222,7 +220,6 @@
         <div class="card-title">Ranking Guru - {{ $periodLabel }}</div>
         <div class="card-desc">
             Score = (Retention Rate × 70%) + (Teaching Load × 30%).
-            Teaching Load dibandingkan dengan guru yang paling banyak mengajar pada periode ini.
         </div>
 
         <table>

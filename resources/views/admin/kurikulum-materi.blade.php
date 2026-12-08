@@ -18,10 +18,9 @@
     <div class="dashboard-header">
         <div>
             <div class="eyebrow">AKADEMIK</div>
-            <h1>Kurikulum &amp; Materi</h1>
+            <h1>Materi Kelas</h1>
             <p>
-                Lihat pertemuan ke berapa dan materi apa yang dijadwalkan per kelas / siswa.
-                Materi diunggah tim kurikulum — halaman ini hanya untuk dilihat.
+                Lihat jadwal pertemuan dan materi setiap kelas.
             </p>
         </div>
     </div>
@@ -88,16 +87,6 @@
             $prev = $date->copy()->subDay()->toDateString();
             $next = $date->copy()->addDay()->toDateString();
         @endphp
-        <div class="x-date-nav">
-            <a class="btn" href="{{ route('admin.kurikulum-materi', array_merge($keepQuery, ['tab' => 'harian', 'date' => $prev])) }}">
-                <i class="fa-solid fa-chevron-left"></i>
-            </a>
-            <div class="x-date-title">{{ $date->copy()->locale('id')->translatedFormat('l, d F Y') }}</div>
-            <a class="btn" href="{{ route('admin.kurikulum-materi', array_merge($keepQuery, ['tab' => 'harian', 'date' => $next])) }}">
-                <i class="fa-solid fa-chevron-right"></i>
-            </a>
-            <a class="btn" href="{{ route('admin.kurikulum-materi', ['tab' => 'harian']) }}">Hari Ini</a>
-        </div>
 
         <form method="GET" action="{{ route('admin.kurikulum-materi') }}" id="filterForm">
             <input type="hidden" name="tab" value="harian">
