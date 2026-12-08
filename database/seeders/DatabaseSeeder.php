@@ -39,7 +39,7 @@ class DatabaseSeeder extends Seeder
             /*    Butuh: Level, Program*, ProgramPackage, PrivatePackage   */
             /*    CSV: database/seeders/data/riwayat_siswa.csv             */
             /* ---------------------------------------------------------- */
-            // RiwayatSiswaSeeder::class,
+            RiwayatSiswaSeeder::class,
 
             /* ---------------------------------------------------------- */
             /* 3. Data dummy: DIMATIKAN                                    */
