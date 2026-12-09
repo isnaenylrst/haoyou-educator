@@ -60,24 +60,12 @@
                                     </label>
                                 </div>
                             </div>
-                            <div class="form-field">
+                            <div class="form-field full">
                                 <label>Mode Kelas *</label>
                                 <select name="delivery_mode" id="add_delivery_mode" required onchange="syncRooms('add')">
                                     <option value="Offline">Offline</option>
                                     <option value="Online">Online</option>
                                 </select>
-                            </div>
-                            <div class="form-field">
-                                <label>Kapasitas Maksimal *</label>
-                                <input type="number" name="capacity" id="add_capacity" min="1" required>
-                            </div>
-                            <div class="form-field">
-                                <label>Tanggal Mulai *</label>
-                                <input type="date" name="start_date" id="add_start_date" required>
-                            </div>
-                            <div class="form-field">
-                                <label>Tanggal Selesai <span class="opt">(opsional)</span></label>
-                                <input type="date" name="end_date" id="add_end_date">
                             </div>
 
                             {{-- LINK KELAS ONLINE (hanya tampil saat mode Online) --}}
@@ -122,8 +110,61 @@
                                 <div class="form-hint zoom-hint">
                                     Link ini akan muncul sebagai tombol di dashboard siswa. Kalau Zoom bermasalah, ganti platform lalu isi link Google Meet atau Discord.
                                 </div>
-
                             </div>
+
+                            <div class="form-field">
+                                <label>Tanggal Mulai *</label>
+                                <input type="date" name="start_date" id="add_start_date" required>
+                            </div>
+                            <div class="form-field">
+                                <label>Tanggal Selesai <span class="opt">(opsional)</span></label>
+                                <input type="date" name="end_date" id="add_end_date">
+                            </div>
+
+                            {{-- LINK KELAS ONLINE (hanya tampil saat mode Online)
+                            <div class="form-row-two" id="add_zoom_fields" style="display: none;">
+
+                                <div class="form-field full">
+                                    <label for="add_meeting_platform">Platform Online</label>
+                                    <select name="meeting_platform" id="add_meeting_platform" onchange="syncMeetingPlatform('add')">
+                                        <option value="zoom">Zoom</option>
+                                        <option value="google_meet">Google Meet</option>
+                                        <option value="discord">Discord</option>
+                                        <option value="other">Lainnya</option>
+                                    </select>
+                                </div>
+
+                                <div class="form-field" id="add_link_field">
+                                    <label for="add_zoom_link">
+                                        <span id="add_link_label">Link Zoom</span> <span class="opt">(opsional)</span>
+                                    </label>
+
+                                    <input
+                                        type="url"
+                                        name="zoom_link"
+                                        id="add_zoom_link"
+                                        placeholder="https://zoom.us/j/..."
+                                    >
+                                </div>
+
+                                <div class="form-field" id="add_passcode_field">
+                                    <label for="add_zoom_passcode">
+                                        Passcode <span class="opt">(opsional)</span>
+                                    </label>
+
+                                    <input
+                                        type="text"
+                                        name="zoom_passcode"
+                                        id="add_zoom_passcode"
+                                        maxlength="50"
+                                    >
+                                </div>
+
+                                <div class="form-hint zoom-hint">
+                                    Link ini akan muncul sebagai tombol di dashboard siswa. Kalau Zoom bermasalah, ganti platform lalu isi link Google Meet atau Discord.
+                                </div>
+
+                            </div> --}}
                         </div>
                     </div>
 
@@ -157,6 +198,10 @@
                                                     data-program-id="{{ $package->program_id }}"
                                                     data-level-id="{{ $package->level_id }}"
                                                     data-max="{{ $package->max_students }}"
+                                                    data-min="{{ $package->min_students }}"
+                                                data-total="{{ $package->total_meetings }}"
+                                                    data-months="{{ $package->duration_months }}"
+                                                    data-per-week="{{ $programPerWeek[$package->id] ?? 1 }}"
                                                 >
                                                     {{ $package->program?->program_name }}
                                                     — {{ $package->package_name }}
@@ -189,11 +234,21 @@
                                         </select>
                                     </div>
 
-                                </div>
+                                    <div class="form-field">
+                                        <label>Kapasitas Minimum</label>
+                                        <input type="number" id="add_capacity_min" readonly tabindex="-1"
+                                            placeholder="Mengikuti paket"
+                                            style="background:#f8fafc;color:#6b7280;cursor:not-allowed;">
+                                    </div>
 
-                                <span class="form-hint">
-                                    Level otomatis terisi untuk paket HSK. Untuk Daily Activity, pilih sesuai kelasnya.
-                                </span>
+                                    <div class="form-field">
+                                        <label>Kapasitas Maksimal</label>
+                                        <input type="number" id="add_capacity" readonly tabindex="-1"
+                                            placeholder="Mengikuti paket"
+                                            style="background:#f8fafc;color:#6b7280;cursor:not-allowed;">
+                                    </div>
+
+                                </div>
                             </div>
 
                             {{-- Private --}}
@@ -203,7 +258,11 @@
                                     <option value="">Pilih Paket Private</option>
                                     @foreach ($privatePackages as $package)
                                         @continue(! $package->is_active)
-                                        <option value="{{ $package->id }}" data-max="{{ $package->max_students }}">
+                                        <option value="{{ $package->id }}" data-max="{{ $package->max_students }}"
+                                                data-min="{{ $package->min_students }}"
+                                                data-total="{{ $package->total_meetings }}"
+                                                data-months="{{ $package->duration_months }}"
+                                                data-per-week="{{ $privatePerWeek[$package->id] ?? 1 }}">
                                             {{ $package->package_name }}
                                         </option>
                                     @endforeach
@@ -213,9 +272,10 @@
                             <div class="form-field full">
                                 <div class="form-section-title"><i class="fa-solid fa-calendar-week"></i> Jadwal Mingguan</div>
                                 <div id="add_schedule_rows"></div>
-                                <button type="button" class="add-schedule-btn" onclick="addScheduleRow('add_schedule_rows')">
+                                <button type="button" class="add-schedule-btn" onclick="addScheduleRowChecked('add')">
                                     <i class="fa-solid fa-plus"></i> Tambah Jadwal
                                 </button>
+                                <div class="form-hint" id="add_schedule_hint" style="margin-top:8px;"></div>
                                 <div class="avail-warn" id="add_avail_warn" style="display:none;"></div>
                                 <div class="auto-note">
                                     <i class="fa-solid fa-circle-info"></i>
@@ -241,7 +301,7 @@
                                     </label>
                                 </div>
 
-                                <div class="offer-list" id="add_offer_list" onchange="offerTouched = true; refreshOfferList()">
+                                <div class="offer-list" id="add_offer_list" onchange="captureManualOffer(); refreshOfferList()">
                                     @foreach ($teachers->where('status', 'Active') as $teacher)
                                         <label class="form-radio offer-item" data-teacher="{{ $teacher->id }}">
                                             <input type="checkbox" name="offer_teacher_ids[]" value="{{ $teacher->id }}"
@@ -373,20 +433,78 @@ const MEETING_PLATFORMS = {
         onPackageChange(prefix, true);
     }
 
-    // Saat paket berubah: batasi kapasitas, filter level sesuai program, isi otomatis level HSK
+    /* ============================================================
+       PAKET: kapasitas & jumlah jadwal per minggu
+    ============================================================ */
+    function packageInfo(prefix) {
+        const isPrivate = document.getElementById(prefix + '_type_private').checked;
+        const sel = document.getElementById(prefix + (isPrivate ? '_private_package_id' : '_program_package_id'));
+        const opt = sel ? sel.selectedOptions[0] : null;
+
+        if (! opt || ! opt.value) return null;
+
+        return {
+            perWeek: parseInt(opt.dataset.perWeek || '1', 10),
+            total:   opt.dataset.total,
+            months:  opt.dataset.months,
+            max:     opt.dataset.max,
+        };
+    }
+
+    function scheduleRowCount(prefix) {
+        return document.querySelectorAll('#' + prefix + '_schedule_rows .schedule-row').length;
+    }
+
+    function updateScheduleHint(prefix) {
+        const hint = document.getElementById(prefix + '_schedule_hint');
+        const info = packageInfo(prefix);
+
+        if (! hint) return;
+
+        if (! info) {
+            hint.textContent = '';
+            return;
+        }
+
+        const count = scheduleRowCount(prefix);
+
+        hint.style.color = count === info.perWeek ? '#16a34a' : '#dc2626';
+        hint.textContent = 'Paket ini ' + info.total + ' pertemuan dalam ' + info.months + ' bulan, '
+            + 'jadi jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu (sekarang ' + count + ').';
+    }
+
+    function addScheduleRowChecked(prefix) {
+        const info = packageInfo(prefix);
+
+        if (info && scheduleRowCount(prefix) >= info.perWeek) {
+            alert('Paket ini hanya ' + info.perWeek + '\u00d7 pertemuan per minggu. Hapus jadwal lain dulu kalau ingin menggantinya.');
+            return;
+        }
+
+        addScheduleRow(prefix + '_schedule_rows');
+    }
+
+    // Saat paket berubah: isi kapasitas, siapkan jadwal per minggu, filter level sesuai program, isi otomatis level HSK
     function onPackageChange(prefix, keepLevel = false) {
         const isPrivate = document.getElementById(prefix + '_type_private').checked;
         const pkgSelect = document.getElementById(prefix + (isPrivate ? '_private_package_id' : '_program_package_id'));
         const opt = pkgSelect.selectedOptions[0];
         const capacity = document.getElementById(prefix + '_capacity');
 
-        if (opt && opt.value && opt.dataset.max) {
-            capacity.max = opt.dataset.max;
-            capacity.placeholder = 'Maks. ' + opt.dataset.max;
-        } else {
-            capacity.removeAttribute('max');
-            capacity.placeholder = '';
+        // Kapasitas minimum & maksimal selalu mengikuti paket (tidak bisa diubah admin)
+        const capMin = document.getElementById(prefix + '_capacity_min');
+        const hasPkg = !! (opt && opt.value);
+        capacity.value = hasPkg ? (opt.dataset.max || '') : '';
+        if (capMin) capMin.value = hasPkg ? (opt.dataset.min || '') : '';
+
+        // Paket dipilih/diganti -> siapkan baris jadwal sebanyak kali per minggu yang diwajibkan paket
+        if (! keepLevel) {
+            const info = packageInfo(prefix);
+            while (info && scheduleRowCount(prefix) < info.perWeek) {
+                addScheduleRow(prefix + '_schedule_rows');
+            }
         }
+        updateScheduleHint(prefix);
 
         if (isPrivate) return;
 
@@ -493,7 +611,18 @@ const MEETING_PLATFORMS = {
     let offerTouched     = {{ old('offer_teacher_ids') !== null ? 'true' : 'false' }};
     let offerModeTouched = {{ old('offer_mode') !== null ? 'true' : 'false' }};
 
+    // Pilihan manual admin (mode "Guru yang dicentang"); dipulihkan saat admin kembali ke mode itu
+    let manualOffer = null;
+
+    function captureManualOffer() {
+        offerTouched = true;
+        manualOffer = new Set(Array.from(document.querySelectorAll('#add_offer_list input:checked')).map(cb => cb.value));
+    }
+
     function refreshOfferList() {
+        // Pertama kali dibuka dengan input lama (validasi gagal): pilihan lama dianggap pilihan manual
+        if (offerTouched && manualOffer === null) captureManualOffer();
+
         const rows  = readScheduleRows('add');
         const list  = document.getElementById('add_offer_list');
         const items = Array.from(list.querySelectorAll('.offer-item'));
@@ -522,8 +651,6 @@ const MEETING_PLATFORMS = {
             el.dataset.fits = fits ? '1' : '';
             el.classList.toggle('fits', fits);
 
-            // Selama admin belum mengubah sendiri, yang cocok otomatis tercentang
-            if (! offerTouched) cb.checked = fits;
         });
 
         items.sort((a, b) => (b.dataset.fits ? 1 : 0) - (a.dataset.fits ? 1 : 0)
@@ -535,7 +662,23 @@ const MEETING_PLATFORMS = {
             document.querySelector(`input[name="offer_mode"][value="${fitCount ? 'selected' : 'all'}"]`).checked = true;
         }
 
-        const mode    = document.querySelector('input[name="offer_mode"]:checked').value;
+        const mode = document.querySelector('input[name="offer_mode"]:checked').value;
+
+        // Centang mengikuti pilihan admin:
+        //  - Semua guru            -> semua tercentang
+        //  - Semua guru yang cocok -> hanya yang cocok tercentang
+        //  - Jangan ajukan dulu    -> tidak ada yang tercentang
+        //  - Guru yang dicentang   -> pilihan admin sendiri (awalnya yang cocok)
+        items.forEach(el => {
+            const cb   = el.querySelector('input');
+            const fits = !! el.dataset.fits;
+
+            if (mode === 'all')           cb.checked = true;
+            else if (mode === 'matching') cb.checked = fits;
+            else if (mode === 'none')     cb.checked = false;
+            else                          cb.checked = offerTouched ? manualOffer.has(cb.value) : fits;
+        });
+
         const checked = list.querySelectorAll('input:checked').length;
         list.classList.toggle('is-disabled', mode !== 'selected');
 
@@ -665,11 +808,13 @@ const MEETING_PLATFORMS = {
             row.querySelector('.schedule-remove').addEventListener('click', () => {
                 row.remove();
                 refreshTeacherAvailability(prefix);
+                updateScheduleHint(prefix);
             });
 
             wrap.appendChild(row);
             syncRooms(prefix);
             refreshTeacherAvailability(prefix);
+            updateScheduleHint(prefix);
 
     }
 
@@ -720,6 +865,17 @@ const MEETING_PLATFORMS = {
             { type: 'Reguler', delivery_mode: 'Offline', schedules: [] },
             @json(session()->getOldInput())
         ));
+
+        // Jumlah jadwal mingguan harus sesuai kali per minggu paket
+        document.getElementById('addKelasForm').addEventListener('submit', function (e) {
+            const info = packageInfo('add');
+
+            if (info && scheduleRowCount('add') !== info.perWeek) {
+                e.preventDefault();
+                alert('Jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu sesuai paket (sekarang '
+                    + scheduleRowCount('add') + ').');
+            }
+        });
     });
 </script>
 @endpush

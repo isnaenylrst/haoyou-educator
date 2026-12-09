@@ -17,7 +17,26 @@
         .chip.gray  { background:#f3f4f6; color:#4b5563; }
         .chip.red   { background:#fee2e2; color:#991b1b; }
         .muted { color:#9ca3af; }
-        .legend { font-size:13px; color:#6b7280; padding:0 20px 14px; line-height:1.6; }
+
+        /* Tabel siswa: lebar kolom tetap, jadi kolom di semua kelas selalu lurus */
+        .rt-table { width:100%; table-layout:fixed; }
+        .rt-table th, .rt-table td { vertical-align:middle; }
+        .rt-table td { overflow-wrap:anywhere; }
+        .rt-table .col-center { text-align:center; }
+        .rt-table .badge { white-space:nowrap; }
+
+        /* Cara membaca */
+        .rt-guide { margin-top:8px; }
+        .rt-guide-head { padding:18px 20px 4px; }
+        .rt-guide-title { font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px; }
+        .rt-guide-title i { color:#b45309; }
+        .rt-guide-sub { font-size:13px; color:#6b7280; margin-top:4px; line-height:1.5; }
+        .rt-guide-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:12px; padding:14px 20px 8px; }
+        .rt-guide-item { border:1px solid #eef0f3; border-radius:12px; padding:14px; background:#fafafa; display:flex; flex-direction:column; gap:8px; }
+        .rt-guide-item p { margin:0; font-size:13px; color:#4b5563; line-height:1.55; flex:1; }
+        .rt-guide-item .rt-count { font-size:12px; font-weight:600; }
+        .rt-count.yes { color:#166534; }
+        .rt-count.no  { color:#6b7280; }
     </style>
 @endpush
 
@@ -26,6 +45,8 @@
     @php
         $s = $detail['summary'];
         $rupiah = fn ($n) => 'Rp ' . number_format($n, 0, ',', '.');
+        // Nama kelas tanpa nomor urut di belakang (mis. "... #38")
+        $cleanClass = fn ($n) => trim(preg_replace('/\s*#\d+\s*$/u', '', (string) $n));
     @endphp
 
     <div class="dashboard-header">
@@ -87,7 +108,7 @@
         <div class="card" style="margin-bottom:24px;">
             <div class="class-head">
                 <div>
-                    <div class="class-name">{{ $class['name'] }}</div>
+                    <div class="class-name">{{ $cleanClass($class['name']) }}</div>
                     <div class="class-meta">
                         Berakhir {{ \Carbon\Carbon::parse($class['end_date'])->translatedFormat('d F Y') }}
                     </div>
@@ -111,14 +132,19 @@
                 </div>
             </div>
 
-            <table>
+            <table class="rt-table">
+                <colgroup>
+                    <col style="width:32%;">
+                    <col style="width:28%;">
+                    <col style="width:24%;">
+                    <col style="width:16%;">
+                </colgroup>
                 <thead>
                     <tr>
                         <th>Siswa</th>
-                        <th style="text-align: center; vertical-align: middle;">Status</th>
+                        <th class="col-center">Status</th>
                         <th>Lanjut ke</th>
-                        <th style="text-align: center; vertical-align: middle;">Sudah Dibayar</th>
-                        <th style="text-align: center; vertical-align: middle;">Follow Up Admin</th>
+                        <th class="col-center">Sudah Dibayar</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -139,7 +165,7 @@
                                 </div>
                             </td>
 
-                            <td style="text-align: center; vertical-align: middle;">
+                            <td class="col-center">
                                 <span class="badge {{ $badge }}">
                                     <span class="badge-dot"></span>
                                     {{ $label }}
@@ -148,7 +174,7 @@
 
                             <td>
                                 @if ($st['next_label'])
-                                    {{ $st['next_label'] }}
+                                    {{ $cleanClass($st['next_label']) }}
                                     @if ($st['next_status'] === 'Waiting Class')
                                         <div class="cand-sub">Menunggu kelas</div>
                                     @endif
@@ -160,16 +186,8 @@
                                 @endif
                             </td>
 
-                            <td style="text-align: center; vertical-align: middle;">
+                            <td class="col-center">
                                 {{ $st['paid_total'] > 0 ? $rupiah($st['paid_total']) : '-' }}
-                            </td>
-
-                            <td style="text-align: center; vertical-align: middle;">
-                                @if ($st['follow_up'])
-                                    {{ $st['follow_up'] }}
-                                @else
-                                    <span class="muted">-</span>
-                                @endif
                             </td>
                         </tr>
                     @endforeach
@@ -184,13 +202,41 @@
         </div>
     @endforelse
 
-    <div class="legend">
-        <strong>Cara membaca:</strong>
-        <em>Lanjut &amp; sudah bayar</em> = siswa punya enrollment baru dalam 1 bulan setelah kelas berakhir dan sudah ada pembayaran masuk (dihitung retention).
-        <em>Minat lanjut, belum bayar</em> = sudah didaftarkan lanjut tapi belum ada pembayaran (tidak dihitung).
-        <em>Belum lanjut</em> = belum ada enrollment baru, batas 1 bulan setelah kelas berakhir belum lewat.
-        <em>Expired</em> = lewat 1 bulan setelah kelas berakhir tanpa lanjut &amp; bayar tepat waktu (termasuk yang daftar lagi setelah lewat batas); tidak dihitung lanjut dan harus daftar ulang.
-        Kolom Follow Up Admin hanya info dari Progress Report, tidak mempengaruhi angka.
+    {{-- ========================= CARA MEMBACA ========================= --}}
+    <div class="card rt-guide">
+        <div class="rt-guide-head">
+            <div class="rt-guide-title"><i class="fa-solid fa-circle-info"></i> Cara membaca halaman ini</div>
+            <div class="rt-guide-sub">
+                Setiap siswa dinilai dari satu hal: apakah ia mendaftar program berikutnya <strong>dan sudah membayar</strong>
+                dalam <strong>1 bulan setelah kelasnya berakhir</strong>. Ada empat kemungkinan status:
+            </div>
+        </div>
+
+        <div class="rt-guide-grid">
+            <div class="rt-guide-item">
+                <span class="badge badge-completed"><span class="badge-dot"></span> Lanjut &amp; sudah bayar</span>
+                <p>Punya pendaftaran program baru dalam 1 bulan setelah kelas berakhir, dan pembayarannya sudah masuk.</p>
+                <span class="rt-count yes"><i class="fa-solid fa-check"></i> Dihitung sebagai retention</span>
+            </div>
+
+            <div class="rt-guide-item">
+                <span class="badge badge-pending"><span class="badge-dot"></span> Minat lanjut, belum bayar</span>
+                <p>Sudah didaftarkan lanjut, tetapi belum ada pembayaran. Baru dihitung kalau pembayaran masuk sebelum batas 1 bulan.</p>
+                <span class="rt-count no"><i class="fa-solid fa-minus"></i> Belum dihitung</span>
+            </div>
+
+            <div class="rt-guide-item">
+                <span class="badge badge-cancelled"><span class="badge-dot"></span> Belum lanjut (&lt; 1 bulan)</span>
+                <p>Belum ada pendaftaran baru, tetapi batas 1 bulan setelah kelas berakhir belum lewat. Siswa masih bisa lanjut.</p>
+                <span class="rt-count no"><i class="fa-solid fa-minus"></i> Belum dihitung</span>
+            </div>
+
+            <div class="rt-guide-item">
+                <span class="badge badge-cancelled"><span class="badge-dot"></span> Expired (&gt; 1 bulan)</span>
+                <p>Batas 1 bulan terlewat tanpa lanjut dan bayar tepat waktu, termasuk yang baru daftar lagi setelah batas. Siswa harus daftar ulang.</p>
+                <span class="rt-count no"><i class="fa-solid fa-xmark"></i> Tidak dihitung lanjut</span>
+            </div>
+        </div>
     </div>
 
 @endsection

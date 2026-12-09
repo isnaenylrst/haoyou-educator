@@ -54,6 +54,9 @@
     @if (session('success'))
         <div class="alert-success">{{ session('success') }}</div>
     @endif
+    @if (session('error'))
+        <div class="alert-error" style="margin-bottom:16px;">{{ session('error') }}</div>
+    @endif
     @if ($errors->any())
         <div class="alert-error" style="margin-bottom:16px;">
             <strong>Data belum bisa disimpan:</strong>
@@ -104,8 +107,13 @@
                             <span class="form-hint" id="edit_mode_hint"></span>
                         </div>
                         <div class="form-field">
-                            <label>Kapasitas Maksimal *</label>
-                            <input type="number" name="capacity" id="edit_capacity" min="1" required>
+                            <label>Kapasitas Minimum</label>
+                            <input type="number" id="edit_capacity_min" readonly tabindex="-1" style="background:#f8fafc;color:#6b7280;cursor:not-allowed;">
+                            <span class="form-hint">Mengikuti paket, tidak bisa diubah.</span>
+                        </div>
+                        <div class="form-field">
+                            <label>Kapasitas Maksimal</label>
+                            <input type="number" id="edit_capacity" readonly tabindex="-1" style="background:#f8fafc;color:#6b7280;cursor:not-allowed;">
                             <span class="form-hint" id="edit_capacity_hint"></span>
                         </div>
                         <div class="form-field">
@@ -187,7 +195,11 @@
                                             <option value="{{ $package->id }}"
                                                     data-program-id="{{ $package->program_id }}"
                                                     data-level-id="{{ $package->level_id }}"
-                                                    data-max="{{ $package->max_students }}">
+                                                    data-max="{{ $package->max_students }}"
+                                                    data-min="{{ $package->min_students }}"
+                                                    data-total="{{ $package->total_meetings }}"
+                                                    data-months="{{ $package->duration_months }}"
+                                                    data-per-week="{{ $programPerWeek[$package->id] ?? 1 }}">
                                                 {{ $package->program?->program_name }} — {{ $package->package_name }}
                                             </option>
                                         @endforeach
@@ -214,7 +226,11 @@
                             <select id="edit_private_package_id" disabled onchange="onPackageChange('edit')">
                                 <option value="">-</option>
                                 @foreach ($privatePackages as $package)
-                                    <option value="{{ $package->id }}" data-max="{{ $package->max_students }}">
+                                    <option value="{{ $package->id }}" data-max="{{ $package->max_students }}"
+                                            data-min="{{ $package->min_students }}"
+                                                    data-total="{{ $package->total_meetings }}"
+                                            data-months="{{ $package->duration_months }}"
+                                            data-per-week="{{ $privatePerWeek[$package->id] ?? 1 }}">
                                         {{ $package->package_name }}
                                     </option>
                                 @endforeach
@@ -254,9 +270,10 @@
                     @endif
 
                     <div id="edit_schedule_rows"></div>
-                    <button type="button" class="add-schedule-btn" id="edit_add_schedule_btn" onclick="addScheduleRow('edit_schedule_rows')">
+                    <button type="button" class="add-schedule-btn" id="edit_add_schedule_btn" onclick="addScheduleRowChecked('edit')">
                         <i class="fa-solid fa-plus"></i> Tambah Jadwal
                     </button>
+                    <div class="form-hint" id="edit_schedule_hint" style="margin-top:8px;"></div>
 
                     @unless ($hasSessions)
                         <div class="auto-note">
@@ -334,6 +351,13 @@
             </div>
 
             <div class="kelas-form-actions">
+                {{-- Hapus kelas (pojok kiri). Form-nya terpisah (#deleteKelasForm) karena form tidak boleh bersarang. --}}
+                {{-- Selalu bisa diklik: kalau kelas belum boleh dihapus, yang tampil adalah alasannya --}}
+                <button type="button" id="deleteKelasBtn" class="btn btn-secondary" onclick="onDeleteKelasClick()"
+                        style="margin-right:auto;color:#dc2626;border-color:#fecaca;@if ($deleteBlocker) opacity:.6; @endif">
+                    <i class="fa-regular fa-trash-can"></i> Hapus Kelas
+                </button>
+
                 <a href="{{ route('admin.kelas') }}" class="btn btn-secondary">Batal</a>
                 <button type="submit" class="btn btn-primary"><i class="fa-solid fa-check"></i> Simpan Perubahan</button>
             </div>
@@ -366,6 +390,61 @@
         <div id="offer_ids"></div>
     </form>
 
+    {{-- Form tersembunyi untuk tombol Hapus Kelas (terpisah dari form Edit Kelas) --}}
+    <form id="deleteKelasForm" method="POST" action="{{ route('admin.kelas.destroy', $kelas->id) }}"
+          data-name="{{ $kelas->class_name }}" onsubmit="return confirmDeleteKelas(this)" style="display:none;">
+        @csrf
+        @method('DELETE')
+    </form>
+
+    {{-- Popup konfirmasi keluarkan siswa dari kelas --}}
+    <div id="removeStudentModal" class="dk-modal" hidden>
+        <div class="dk-box" role="dialog" aria-modal="true" aria-labelledby="rsTitle">
+            <h3 id="rsTitle">Keluarkan siswa dari kelas?</h3>
+            <p><strong id="rsName"></strong> akan dikeluarkan dari kelas ini dan kembali ke daftar tunggu
+               (Waiting Class), sehingga bisa ditambahkan ke kelas lain. Data pembayarannya tidak berubah.</p>
+            <div class="dk-actions">
+                <button type="button" class="btn btn-secondary" id="rsNo">Tidak</button>
+                <button type="button" class="btn btn-primary dk-yes" id="rsYes">Ya, Keluarkan</button>
+            </div>
+        </div>
+    </div>
+
+    {{-- Popup informasi: kelas belum bisa dihapus + alasannya --}}
+    <div id="deleteInfoModal" class="dk-modal" hidden>
+        <div class="dk-box" role="dialog" aria-modal="true" aria-labelledby="diTitle">
+            <h3 id="diTitle">Kelas belum bisa dihapus</h3>
+            <p id="diReason"></p>
+            <div class="dk-actions">
+                <button type="button" class="btn btn-primary" id="diOk">Mengerti</button>
+            </div>
+        </div>
+    </div>
+
+    {{-- Popup konfirmasi hapus kelas --}}
+    <style>
+        .dk-modal { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
+                    background: rgba(15, 23, 42, .45); padding: 16px; }
+        .dk-modal[hidden] { display: none; }
+        .dk-box { background: #fff; border-radius: 16px; padding: 24px; width: 100%; max-width: 420px;
+                  box-shadow: 0 20px 50px rgba(0, 0, 0, .25); }
+        .dk-box h3 { margin: 0 0 8px; font-size: 18px; }
+        .dk-box p { margin: 0 0 20px; color: #4b5563; line-height: 1.5; }
+        .dk-actions { display: flex; justify-content: flex-end; gap: 8px; }
+        .dk-yes { background: #dc2626 !important; border-color: #dc2626 !important; color: #fff !important; }
+    </style>
+    <div id="deleteKelasModal" class="dk-modal" hidden>
+        <div class="dk-box" role="dialog" aria-modal="true" aria-labelledby="dkTitle">
+            <h3 id="dkTitle">Hapus kelas?</h3>
+            <p>Kelas <strong id="dkName"></strong> akan dihapus beserta jadwal mingguan dan semua pertemuannya.
+               Tindakan ini tidak bisa dibatalkan.</p>
+            <div class="dk-actions">
+                <button type="button" class="btn btn-secondary" id="dkNo">Tidak</button>
+                <button type="button" class="btn btn-primary dk-yes" id="dkYes">Ya, Hapus</button>
+            </div>
+        </div>
+    </div>
+
     {{-- ========================= SISWA KELAS ========================= --}}
     <div class="kelas-form-card kelas-edit-card edit-students" id="studentsCard">
         <div class="form-section">
@@ -373,7 +452,7 @@
 
             <div class="auto-note" style="margin-bottom:10px;">
                 <i class="fa-solid fa-circle-info"></i>
-                Menambah siswa langsung tersimpan, tidak perlu menekan "Simpan Perubahan".
+                Menambah atau mengeluarkan siswa langsung tersimpan, tidak perlu menekan "Simpan Perubahan".
             </div>
 
             <div class="ms-capacity" id="ms_capacity_banner">Memuat data kelas...</div>
@@ -408,6 +487,57 @@
 @endsection
 
 @push('scripts')
+<script>
+    /* Alasan kelas belum bisa dihapus (null = boleh dihapus); diperbarui saat siswa dikeluarkan */
+    let deleteBlockerReason = @json($deleteBlocker);
+
+    function onDeleteKelasClick() {
+        if (deleteBlockerReason) {
+            const modal = document.getElementById('deleteInfoModal');
+            const ok    = document.getElementById('diOk');
+            const close = () => { modal.hidden = true; };
+
+            document.getElementById('diReason').textContent = deleteBlockerReason;
+            modal.hidden = false;
+            ok.focus();
+
+            ok.onclick    = close;
+            modal.onclick = e => { if (e.target === modal) close(); };
+            return;
+        }
+
+        confirmDeleteKelas(document.getElementById('deleteKelasForm'));
+    }
+
+    /* Konfirmasi hapus kelas: popup Ya / Tidak */
+    function confirmDeleteKelas(form) {
+        const modal = document.getElementById('deleteKelasModal');
+        const yes   = document.getElementById('dkYes');
+        const no    = document.getElementById('dkNo');
+
+        const close = () => { modal.hidden = true; yes.disabled = false; };
+
+        document.getElementById('dkName').textContent = form.dataset.name;
+        modal.hidden = false;
+        no.focus();
+
+        no.onclick    = close;
+        modal.onclick = e => { if (e.target === modal) close(); };
+        yes.onclick   = () => { yes.disabled = true; form.submit(); };
+
+        // Form dikirim hanya setelah admin menekan "Ya"
+        return false;
+    }
+
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+
+        ['deleteKelasModal', 'removeStudentModal', 'deleteInfoModal'].forEach(id => {
+            const modal = document.getElementById(id);
+            if (modal && ! modal.hidden) modal.hidden = true;
+        });
+    });
+</script>
 <script>
     let scheduleIndex = 0;
 
@@ -514,19 +644,82 @@ const MEETING_PLATFORMS = {
     }
 
     // Saat paket berubah: batasi kapasitas, filter level sesuai program, isi otomatis level HSK
+    /* ============================================================
+       PAKET: kapasitas & jumlah jadwal per minggu
+    ============================================================ */
+    function packageInfo(prefix) {
+        const isPrivate = document.getElementById(prefix + '_type_private').checked;
+        const sel = document.getElementById(prefix + (isPrivate ? '_private_package_id' : '_program_package_id'));
+        const opt = sel ? sel.selectedOptions[0] : null;
+
+        if (! opt || ! opt.value) return null;
+
+        return {
+            perWeek: parseInt(opt.dataset.perWeek || '1', 10),
+            total:   opt.dataset.total,
+            months:  opt.dataset.months,
+            max:     opt.dataset.max,
+        };
+    }
+
+    function scheduleRowCount(prefix) {
+        return document.querySelectorAll('#' + prefix + '_schedule_rows .schedule-row').length;
+    }
+
+    function updateScheduleHint(prefix) {
+        const hint = document.getElementById(prefix + '_schedule_hint');
+        const info = packageInfo(prefix);
+
+        if (! hint) return;
+
+        if (! info) {
+            hint.textContent = '';
+            return;
+        }
+
+        const count = scheduleRowCount(prefix);
+        const ok    = count === info.perWeek;
+
+        hint.style.color = ok ? '#16a34a' : '#dc2626';
+        hint.textContent = 'Paket ini ' + info.total + ' pertemuan dalam ' + info.months + ' bulan, '
+            + 'jadi jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu (sekarang ' + count + ').';
+    }
+
+    function addScheduleRowChecked(prefix) {
+        const info = packageInfo(prefix);
+
+        if (info && scheduleRowCount(prefix) >= info.perWeek) {
+            alert('Paket ini hanya ' + info.perWeek + '\u00d7 pertemuan per minggu. Hapus jadwal lain dulu kalau ingin menggantinya.');
+            return;
+        }
+
+        addScheduleRow(prefix + '_schedule_rows');
+    }
+
+    function capacityHintText(prefix, students) {
+        return students !== undefined ? 'Siswa terdaftar saat ini: ' + students : '';
+    }
+
     function onPackageChange(prefix, keepLevel = false) {
         const isPrivate = document.getElementById(prefix + '_type_private').checked;
         const pkgSelect = document.getElementById(prefix + (isPrivate ? '_private_package_id' : '_program_package_id'));
         const opt = pkgSelect.selectedOptions[0];
         const capacity = document.getElementById(prefix + '_capacity');
 
-        if (opt && opt.value && opt.dataset.max) {
-            capacity.max = opt.dataset.max;
-            capacity.placeholder = 'Maks. ' + opt.dataset.max;
-        } else {
-            capacity.removeAttribute('max');
-            capacity.placeholder = '';
+        // Kapasitas minimum & maksimal selalu mengikuti paket (tidak bisa diubah admin)
+        const capMin = document.getElementById(prefix + '_capacity_min');
+        const hasPkg = !! (opt && opt.value);
+        capacity.value = hasPkg ? (opt.dataset.max || '') : '';
+        if (capMin) capMin.value = hasPkg ? (opt.dataset.min || '') : '';
+
+        // Paket dipilih/diganti -> siapkan baris jadwal sebanyak kali per minggu yang diwajibkan paket
+        if (! keepLevel) {
+            const info = packageInfo(prefix);
+            while (info && scheduleRowCount(prefix) < info.perWeek) {
+                addScheduleRow(prefix + '_schedule_rows');
+            }
         }
+        updateScheduleHint(prefix);
 
         if (isPrivate) return;
 
@@ -767,11 +960,13 @@ const MEETING_PLATFORMS = {
             row.querySelector('.schedule-remove').addEventListener('click', () => {
                 row.remove();
                 refreshTeacherAvailability(prefix);
+                updateScheduleHint(prefix);
             });
 
             wrap.appendChild(row);
             syncRooms(prefix);
             refreshTeacherAvailability(prefix);
+            updateScheduleHint(prefix);
 
     }
 
@@ -809,9 +1004,7 @@ const MEETING_PLATFORMS = {
 
         if (prefix === 'edit') {
             const hint = document.getElementById('edit_capacity_hint');
-            hint.textContent = data.students_count !== undefined
-                ? 'Siswa terdaftar saat ini: ' + data.students_count
-                : '';
+            hint.textContent = capacityHintText('edit', data.students_count);
         }
     }
 
@@ -827,6 +1020,7 @@ const MEETING_PLATFORMS = {
         list:   @json(route('admin.kelas.students', $kelas->id)),
         search: @json(route('admin.kelas.students.search', $kelas->id)),
         enroll: @json(route('admin.kelas.students.store', $kelas->id)),
+        remove: @json(route('admin.kelas.students.destroy', [$kelas->id, '__ID__'])),
     };
 
     function lockSchedule() {
@@ -849,6 +1043,17 @@ const MEETING_PLATFORMS = {
         const editForm = document.getElementById('editKelasForm');
         if (editForm) {
             editForm.addEventListener('submit', function (e) {
+                // Jadwal belum dikunci: jumlahnya harus sesuai kali per minggu paket
+                if (! HAS_SESSIONS) {
+                    const info = packageInfo('edit');
+                    if (info && scheduleRowCount('edit') !== info.perWeek) {
+                        e.preventDefault();
+                        alert('Jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu sesuai paket (sekarang '
+                            + scheduleRowCount('edit') + ').');
+                        return;
+                    }
+                }
+
                 const mode = document.getElementById('edit_delivery_mode').value;
                 if (HAS_SESSIONS && mode !== KELAS.delivery_mode) {
                     const msg = 'Mode kelas diganti dari ' + KELAS.delivery_mode + ' ke ' + mode + '.\n'
@@ -897,12 +1102,16 @@ const MEETING_PLATFORMS = {
 
                 // Siswa yang sudah terdaftar ditampilkan di tab "Siswa Baru" (nonaktif, tanpa jadwal)
                 msEnrolledStudents = data.enrolled.map(s => ({
+                    enrollment_id: s.enrollment_id,
                     student_id: s.student_id,
                     name: s.name,
+                    status: s.status,
+                    remove_blocker: s.remove_blocker,
                     already_in_class: true,
                     schedules: [],
                 }));
                 renderNewListDefault();
+                setDeleteBlocker(data.delete_blocker);
 
                 const list = document.getElementById('ms_waiting_list');
                 if (! data.waiting.length) {
@@ -931,7 +1140,74 @@ const MEETING_PLATFORMS = {
             list.innerHTML = hint + '<div class="ms-empty">Belum ada siswa di kelas ini.</div>';
             return;
         }
-        list.innerHTML = hint + msEnrolledStudents.map(s => renderStudentItem(s, 'new')).join('');
+        list.innerHTML = hint + msEnrolledStudents.map((s, i) => renderEnrolledItem(s, i)).join('');
+    }
+
+    // Tombol Hapus Kelas aktif hanya kalau tidak ada penghalang (mis. semua siswa sudah dikeluarkan)
+    function setDeleteBlocker(reason) {
+        const btn = document.getElementById('deleteKelasBtn');
+        if (! btn) return;
+
+        deleteBlockerReason = reason || null;
+        btn.style.opacity = reason ? '.6' : '';
+    }
+
+    // Siswa yang sudah di kelas ini: tombol "Keluarkan" (nonaktif + alasan kalau belum boleh)
+    function renderEnrolledItem(s, index) {
+        const blocker = s.remove_blocker;
+
+        return `<div class="ms-item">
+            <div>
+                <div class="ms-item-name">${escapeHtml(s.name)}</div>
+                <div class="ms-item-sub">${escapeHtml(s.status || '')}</div>
+                ${blocker ? `<div class="ms-item-schedule" style="color:#b45309;">${escapeHtml(blocker)}</div>` : ''}
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm"
+                style="color:#dc2626;border-color:#fecaca;" ${blocker ? 'disabled' : ''}
+                onclick="askRemoveStudent(${index})">
+                Keluarkan
+            </button>
+        </div>`;
+    }
+
+    function askRemoveStudent(index) {
+        const s     = msEnrolledStudents[index];
+        const modal = document.getElementById('removeStudentModal');
+        const yes   = document.getElementById('rsYes');
+        const no    = document.getElementById('rsNo');
+        const close = () => { modal.hidden = true; yes.disabled = false; yes.textContent = 'Ya, Keluarkan'; };
+
+        if (! s) return;
+
+        document.getElementById('rsName').textContent = s.name;
+        modal.hidden = false;
+        no.focus();
+
+        no.onclick    = close;
+        modal.onclick = e => { if (e.target === modal) close(); };
+        yes.onclick   = () => {
+            yes.disabled = true;
+            yes.textContent = 'Menyimpan...';
+
+            fetch(URL_STUDENTS.remove.replace('__ID__', s.enrollment_id), {
+                method: 'DELETE',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF_TOKEN },
+            })
+                .then(async (r) => {
+                    const data = await r.json().catch(() => ({}));
+                    close();
+
+                    if (! r.ok) {
+                        alert(data.errors ? Object.values(data.errors).flat().join(' ') : (data.message || 'Gagal mengeluarkan siswa.'));
+                    }
+                    // Isian form di atas tidak ikut hilang: cukup muat ulang panel siswa
+                    loadStudentsPanel(true);
+                })
+                .catch(() => {
+                    close();
+                    alert('Gagal menghubungi server.');
+                });
+        };
     }
 
     function renderCapacityBanner(kelas) {
@@ -940,7 +1216,7 @@ const MEETING_PLATFORMS = {
             + (kelas.is_full ? ' — Kelas penuh, tidak bisa menambah siswa lagi.' : '');
         el.className = 'ms-capacity' + (kelas.is_full ? ' is-full' : '');
 
-        document.getElementById('edit_capacity_hint').textContent = 'Siswa terdaftar saat ini: ' + kelas.students_count;
+        document.getElementById('edit_capacity_hint').textContent = capacityHintText('edit', kelas.students_count);
     }
 
     function switchStudentTab(tab) {

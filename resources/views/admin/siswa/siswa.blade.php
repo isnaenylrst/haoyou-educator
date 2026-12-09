@@ -15,6 +15,10 @@
         .flatpickr-calendar { font-family:inherit; }
         .fu-cell { cursor:pointer; }
         .fu-date { font-size:12px; color:#6b7280; margin-top:2px; }
+
+        /* Ikon kolom Aksi: selalu 1 baris, tepat di tengah sejajar tulisan "Aksi" (kolom melebar mengikuti jumlah ikon) */
+        .row-actions { display:flex; align-items:center; justify-content:center; flex-wrap:nowrap; gap:6px;
+                       width:max-content; margin:0 auto; }
     </style>
 @endpush
 
@@ -74,7 +78,7 @@
                 <i class="fa-solid fa-user-graduate stat-icon"></i>
             </div>
             <div class="stat-value">{{ $stats['lulus'] }}</div>
-            <div class="stat-note">Expired (lewat 30 hari setelah kelas terakhir)</div>
+            <div class="stat-note">lewat 30 hari setelah kelas terakhir</div>
         </a>
 
         <a class="stat-card c-red {{ $isBaru ? 'is-active' : '' }}"
@@ -418,6 +422,11 @@
                                         $student->status !== 'Active' => 'Kelas pengganti tidak tersedia: siswa tidak aktif',
                                         default                       => 'Kelas pengganti tidak tersedia: kelas sudah selesai',
                                     };
+
+                                // Tambah Program mengikuti syarat yang sama dengan Kelas Pengganti
+                                $addHint = $canReplace
+                                    ? 'Tambah Program (diikuti bersamaan)'
+                                    : str_replace('Kelas pengganti tidak tersedia', 'Tambah program tidak tersedia', $replaceHint);
                             @endphp
 
                             <div class="row-actions">
@@ -457,13 +466,17 @@
                                     </a>
                                 @endif
 
-{{-- 4. Tambah Program (diikuti bersamaan dengan program yang sedang berjalan) --}}
-@if ($canReplace)
-    <a class="icon-btn hv hv-add" title="Tambah Program (diikuti bersamaan)"
-       href="{{ route('admin.siswa.continue.program', $student) }}?tambah=1">
-        <i class="fa-solid fa-layer-group"></i>
-    </a>
-@endif                              
+                                {{-- 4. Tambah Program (diikuti bersamaan dengan program yang sedang berjalan) --}}
+                                @if ($canReplace)
+                                    <a class="icon-btn hv hv-add" title="{{ $addHint }}"
+                                       href="{{ route('admin.siswa.continue.program', $student) }}?tambah=1">
+                                        <i class="fa-solid fa-layer-group"></i>
+                                    </a>
+                                @else
+                                    <button type="button" class="icon-btn is-disabled" disabled title="{{ $addHint }}">
+                                        <i class="fa-solid fa-layer-group"></i>
+                                    </button>
+                                @endif
                             </div>
                         </td>
                     </tr>
