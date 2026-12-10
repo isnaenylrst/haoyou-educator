@@ -51,6 +51,11 @@ class Teacher extends Model
         return $this->hasMany(TeachingJournal::class, 'substitute_teacher_id');
     }
 
+    public function classSchedules()
+    {
+        return $this->hasMany(ClassSchedule::class, 'teacher_id');
+    }
+
     public function teacherMaterials()
     {
         return $this->hasMany(TeacherMaterial::class);

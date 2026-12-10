@@ -23,6 +23,8 @@ use App\Models\Teacher;
 use App\Models\Attendance;
 use App\Models\PointLog;
 use App\Models\TeachingJournal;
+use App\Models\User;
+use Illuminate\Support\Facades\Hash;
 use App\Services\ClassCapacityService;
 use App\Services\ClassOfferService;
 use App\Services\ClassScheduleService;
@@ -129,6 +131,8 @@ class SiswaController extends Controller
         // Penanda tagihan belum lunas untuk ikon aksi (Lanjutkan Pembayaran vs Lanjut Program)
         $students->getCollection()->each(function ($s) {
             $s->has_outstanding = $this->hasOutstandingBalance($s->activeEnrollment);
+            // status tagihan per program, untuk tombol per baris
+            $s->activeEnrollments->each(fn ($e) => $e->has_outstanding = $this->hasOutstandingBalance($e));
         });
 
         $attendedMap = $this->attendedByStudentClass($students->pluck('id'));
@@ -147,7 +151,7 @@ class SiswaController extends Controller
             ->mapWithKeys(fn ($s) => [$s->id => $s->enrollments->sortByDesc('id')->first()?->id])
             ->filter();
 
-        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $latestEnrollmentIds->values())
+        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $students->getCollection()->flatMap(fn ($s) => $s->activeEnrollments->pluck('id')))
             ->orderByDesc('id')
             ->get()
             ->groupBy('enrollment_id')
@@ -204,7 +208,9 @@ class SiswaController extends Controller
             'note'           => ['nullable', 'string', 'max:500'],
         ]);
 
-        $enrollment = $siswa->enrollments()->latest('id')->first();
+        $enrollment = $request->query('enrollment')
+            ? $siswa->enrollments()->findOrFail($request->query('enrollment'))
+            : $siswa->enrollments()->latest('id')->first();
 
         if (! $enrollment) {
             return back()->with('error', 'Siswa belum punya program untuk di-follow up.');
@@ -361,6 +367,39 @@ class SiswaController extends Controller
     }
 
     /** Simpan catatan admin (kendala siswa). Dikosongkan = catatan dihapus. */
+    /** Admin membuat / mengganti akun login siswa. */
+    public function updateAccount(Request $request, Student $siswa)
+    {
+        $user = $siswa->user;
+
+        $data = $request->validate([
+            'username' => ['required', 'string', 'max:50', 'alpha_dash', Rule::unique('users', 'username')->ignore($user)],
+            'password' => [$user ? 'nullable' : 'required', 'string', 'min:8'],
+        ]);
+
+        DB::transaction(function () use ($siswa, $user, $data) {
+            $account = $user ?? new User();
+            $account->username = $data['username'];
+
+            if (! empty($data['password'])) {
+                $account->password = Hash::make($data['password']);
+            }
+
+            if (! $user) {
+                $account->level_id = DB::table('levels')->where('nama_level', 'Student')->value('id_level');
+            }
+
+            $account->save();
+
+            if (! $user) {
+                $siswa->user()->associate($account)->save();
+            }
+        });
+
+        return redirect()->route('admin.siswa.detail', $siswa)
+            ->with('success', "Akun login {$siswa->name} berhasil disimpan.");
+    }
+
     public function updateNote(Request $request, Student $siswa)
     {
         $data = $request->validate([
@@ -369,7 +408,12 @@ class SiswaController extends Controller
 
         $note = trim($data['admin_note'] ?? '');
 
-        $siswa->update(['admin_note' => $note !== '' ? $note : null]);
+        // Catatan per program; tanpa ?enrollment tetap catatan siswa
+        $target = $request->query('enrollment')
+            ? $siswa->enrollments()->findOrFail($request->query('enrollment'))
+            : $siswa;
+
+        $target->forceFill(['admin_note' => $note !== '' ? $note : null])->save();
 
         return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
     }
@@ -777,6 +821,7 @@ class SiswaController extends Controller
     {
         $enrollments = $siswa->enrollments()
             ->where('status', 'Active')
+            ->when(request()->query('enrollment'), fn ($q, $id) => $q->whereKey($id))
             // hanya pendaftaran yang kelasnya masih berlangsung
             ->whereHas('class', fn ($q) => $q->whereIn('status', ['Open', 'Running']))
             ->with(['class.programPackage.program', 'programPackage.program', 'privatePackage'])
@@ -1299,6 +1344,23 @@ class SiswaController extends Controller
         ];
     }
 
+    /**
+     * Program yang dipilih admin (?enrollment=ID) dipakai sebagai activeEnrollment,
+     * dan diingat di session supaya terbawa ke langkah pembayaran berikutnya.
+     */
+    private function pickEnrollment(Student $siswa): void
+    {
+        $key = 'siswa.enrollment.' . $siswa->id;
+
+        if (request()->filled('enrollment')) {
+            session([$key => (int) request()->input('enrollment')]);
+        }
+
+        if ($picked = $siswa->activeEnrollments()->find(session($key))) {
+            $siswa->setRelation('activeEnrollment', $picked);
+        }
+    }
+
     private function hasOutstandingBalance(?ClassEnrollment $enrollment): bool
     {
         if (! $enrollment) {
@@ -1544,6 +1606,8 @@ class SiswaController extends Controller
      * ===================================================================== */
     public function settlementForm(Student $siswa, PaymentInstallmentService $payments)
     {
+        $this->pickEnrollment($siswa);
+
         $enrollment = $siswa->activeEnrollment;
         abort_if(! $enrollment, 404);
 
@@ -1585,6 +1649,8 @@ class SiswaController extends Controller
 
     public function settlementStore(Request $request, Student $siswa, PaymentInstallmentService $payments)
     {
+        $this->pickEnrollment($siswa);
+
         $enrollment = $siswa->activeEnrollment;
         abort_if(! $enrollment, 404);
 
@@ -1654,6 +1720,7 @@ class SiswaController extends Controller
             'activeEnrollment.privatePackage'
         );
 
+        $this->pickEnrollment($siswa);
         $enrollment = $siswa->activeEnrollment;
 
         if ($additional && ! $enrollment) {
@@ -1794,6 +1861,8 @@ class SiswaController extends Controller
     // STEP 1 (submit): validasi, simpan pilihan ke session
     public function continueProgram(Request $request, Student $siswa)
     {
+        $this->pickEnrollment($siswa);
+
         $currentEnrollment = $siswa->activeEnrollment;
         $additional        = $this->isAdditional($siswa);
 
@@ -1912,6 +1981,8 @@ class SiswaController extends Controller
     //   1. Skema Pembayaran, 2. Jatuh Tempo (Edit Formulir Pendaftaran), 3. Pembayaran DP
     public function continuePayment(Student $siswa, PaymentInstallmentService $payments)
     {
+        $this->pickEnrollment($siswa);
+
         $additional = $this->isAdditional($siswa);
 
         if (! $additional && $this->hasOutstandingBalance($siswa->activeEnrollment)) {
@@ -2110,6 +2181,8 @@ class SiswaController extends Controller
     // STEP 2 (submit): enrollment baru + pembayaran (+ kelas private)
     public function continueStore(Request $request, Student $siswa, PaymentInstallmentService $payments)
     {
+        $this->pickEnrollment($siswa);
+
         $currentEnrollment = $siswa->activeEnrollment;
         $additional        = $this->isAdditional($siswa);
 

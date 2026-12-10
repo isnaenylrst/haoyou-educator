@@ -283,36 +283,6 @@
                                 </div>
                             </div>
 
-                            <div class="form-field full">
-                                <label>Ajukan ke Guru</label>
-
-                                <div class="form-radio-group" id="add_offer_modes" onchange="offerModeTouched = true; refreshOfferList()">
-                                    <label class="form-radio">
-                                        <input type="radio" name="offer_mode" value="selected" @checked(old('offer_mode', 'selected') === 'selected')> Guru yang dicentang
-                                    </label>
-                                    <label class="form-radio">
-                                        <input type="radio" name="offer_mode" value="matching" @checked(old('offer_mode') === 'matching')> Semua guru yang cocok
-                                    </label>
-                                    <label class="form-radio">
-                                        <input type="radio" name="offer_mode" value="all" @checked(old('offer_mode') === 'all')> Semua guru
-                                    </label>
-                                    <label class="form-radio">
-                                        <input type="radio" name="offer_mode" value="none" @checked(old('offer_mode') === 'none')> Jangan ajukan dulu
-                                    </label>
-                                </div>
-
-                                <div class="offer-list" id="add_offer_list" onchange="captureManualOffer(); refreshOfferList()">
-                                    @foreach ($teachers->where('status', 'Active') as $teacher)
-                                        <label class="form-radio offer-item" data-teacher="{{ $teacher->id }}">
-                                            <input type="checkbox" name="offer_teacher_ids[]" value="{{ $teacher->id }}"
-                                                @checked(collect(old('offer_teacher_ids', []))->contains($teacher->id))>
-                                            {{ $teacher->name }}
-                                            <span class="offer-badge"></span>
-                                        </label>
-                                    @endforeach
-                                </div>
-                                <span class="form-hint" id="add_offer_summary"></span>
-                            </div>
                         </div>
                     </div>
                 </div>
@@ -327,6 +297,7 @@
 @endsection
 
 @push('scripts')
+<datalist id="focus_options"><option value="Membaca"><option value="Menulis"><option value="Mendengarkan"><option value="Berbicara"></datalist>
 <script>
     let scheduleIndex = 0;
 
@@ -606,97 +577,91 @@ const MEETING_PLATFORMS = {
     }
 
     /* ============================================================
-       AJUKAN KE GURU: guru yang cocok dengan jadwal ada di paling atas
+       AJUKAN KE GURU, per baris jadwal (per hari)
     ============================================================ */
-    let offerTouched     = {{ old('offer_teacher_ids') !== null ? 'true' : 'false' }};
-    let offerModeTouched = {{ old('offer_mode') !== null ? 'true' : 'false' }};
+    const OFFER_TEACHERS = {{ Illuminate\Support\Js::from($teachers->where('status', 'Active')->values()) }};
 
-    // Pilihan manual admin (mode "Guru yang dicentang"); dipulihkan saat admin kembali ke mode itu
-    let manualOffer = null;
+    function addOfferSection(row, i, values) {
+        const picked = Object.values(values.offer_teacher_ids || {}).map(String);
+        const box = document.createElement('div');
+        box.className = 'form-field schedule-offer';
+        box.style.cssText = 'grid-column:1/-1; flex:0 0 100%;';
+        box.innerHTML = `
+            <label>Ajukan ke Guru (hari ini)</label>
+            <select name="schedules[${i}][offer_mode]" class="offer-mode">
+                <option value="selected">Guru yang dicentang</option>
+                <option value="matching">Semua guru yang cocok</option>
+                <option value="all">Semua guru</option>
+                <option value="none">Jangan ajukan dulu</option>
+            </select>
+            <div class="offer-list">${OFFER_TEACHERS.map(t => `
+                <label class="form-radio offer-item">
+                    <input type="checkbox" name="schedules[${i}][offer_teacher_ids][]" value="${t.id}">
+                    ${escapeHtml(t.name)} <span class="offer-badge"></span>
+                </label>`).join('')}</div>`;
 
-    function captureManualOffer() {
-        offerTouched = true;
-        manualOffer = new Set(Array.from(document.querySelectorAll('#add_offer_list input:checked')).map(cb => cb.value));
+        const mode = box.querySelector('.offer-mode');
+        if (values.offer_mode) {
+            mode.value = values.offer_mode;
+            row.dataset.modeTouched = '1';
+            row.dataset.picked = '1';
+            box.querySelectorAll('input').forEach(cb => cb.checked = picked.includes(cb.value));
+        }
+        mode.addEventListener('change', () => row.dataset.modeTouched = '1');
+        box.querySelector('.offer-list').addEventListener('change', () => row.dataset.picked = '1');
+
+        row.style.flexWrap = 'wrap';
+        row.appendChild(box);
     }
 
+    // Fokus hanya untuk kelas reguler Daily Activity
+    function toggleFocus() {
+        const opt = document.getElementById('add_program_package_id').selectedOptions[0];
+        const daily = ! document.getElementById('add_type_private').checked
+            && /daily activity/i.test(opt ? opt.textContent : '');
+
+        document.querySelectorAll('#add_schedule_rows .focus-field').forEach(el => {
+            el.style.display = daily ? '' : 'none';
+            el.querySelector('input').disabled = ! daily;
+        });
+    }
+    document.addEventListener('change', () => toggleFocus());
+
     function refreshOfferList() {
-        // Pertama kali dibuka dengan input lama (validasi gagal): pilihan lama dianggap pilihan manual
-        if (offerTouched && manualOffer === null) captureManualOffer();
+        toggleFocus();
+        document.querySelectorAll('#add_schedule_rows .schedule-row').forEach(row => {
+            const day   = row.querySelector('select[name$="[day]"]').value;
+            const start = row.querySelector('input[name$="[start_time]"]').value;
+            const end   = row.querySelector('input[name$="[end_time]"]').value;
+            const ready = start && end && end > start;
+            const list  = row.querySelector('.offer-list');
+            const mode  = row.querySelector('.offer-mode');
+            let fitCount = 0;
 
-        const rows  = readScheduleRows('add');
-        const list  = document.getElementById('add_offer_list');
-        const items = Array.from(list.querySelectorAll('.offer-item'));
-        let fitCount = 0;
+            list.querySelectorAll('.offer-item').forEach(el => {
+                const id    = el.querySelector('input').value;
+                const clash = ready && busySlotsFor(id, 'add')
+                    .some(b => b.day === day && timesOverlap(start, end, b.start, b.end));
+                const fits  = ready && ! clash && slotCovered(TEACHER_AVAIL[id] || [], day, start, end);
 
-        items.forEach(el => {
-            const id    = el.dataset.teacher;
-            const cb    = el.querySelector('input');
-            const badge = el.querySelector('.offer-badge');
+                if (fits) fitCount++;
+                el.dataset.fits = fits ? '1' : '';
+                el.classList.toggle('fits', fits);
+                el.querySelector('.offer-badge').textContent =
+                    ! ready ? '' : (fits ? 'cocok' : (clash ? 'bentrok' : 'di luar jadwal'));
+            });
 
-            if (! rows.length) {
-                badge.textContent = '';
-                el.dataset.fits = '';
-                el.classList.remove('fits');
-                return;
-            }
+            if (ready && ! row.dataset.modeTouched) mode.value = fitCount ? 'selected' : 'all';
 
-            const slots  = TEACHER_AVAIL[id] || [];
-            const busy   = busySlotsFor(id, 'add');
-            const covers = rows.every(r => slotCovered(slots, r.day, r.start, r.end));
-            const clash  = rows.some(r => busy.some(b => b.day === r.day && timesOverlap(r.start, r.end, b.start, b.end)));
-            const fits   = covers && ! clash;
-
-            if (fits) fitCount++;
-            badge.textContent = fits ? 'cocok' : (clash ? 'bentrok' : 'di luar jadwal');
-            el.dataset.fits = fits ? '1' : '';
-            el.classList.toggle('fits', fits);
-
+            list.querySelectorAll('.offer-item').forEach(el => {
+                const cb = el.querySelector('input');
+                if (mode.value === 'all') cb.checked = true;
+                else if (mode.value === 'matching') cb.checked = !! el.dataset.fits;
+                else if (mode.value === 'none') cb.checked = false;
+                else if (! row.dataset.picked) cb.checked = !! el.dataset.fits;
+            });
+            list.classList.toggle('is-disabled', mode.value !== 'selected');
         });
-
-        items.sort((a, b) => (b.dataset.fits ? 1 : 0) - (a.dataset.fits ? 1 : 0)
-            || a.textContent.trim().localeCompare(b.textContent.trim()))
-            .forEach(el => list.appendChild(el));
-
-        // Pilihan bawaan: ada yang cocok -> guru yang dicentang; tidak ada yang cocok -> semua guru
-        if (rows.length && ! offerModeTouched) {
-            document.querySelector(`input[name="offer_mode"][value="${fitCount ? 'selected' : 'all'}"]`).checked = true;
-        }
-
-        const mode = document.querySelector('input[name="offer_mode"]:checked').value;
-
-        // Centang mengikuti pilihan admin:
-        //  - Semua guru            -> semua tercentang
-        //  - Semua guru yang cocok -> hanya yang cocok tercentang
-        //  - Jangan ajukan dulu    -> tidak ada yang tercentang
-        //  - Guru yang dicentang   -> pilihan admin sendiri (awalnya yang cocok)
-        items.forEach(el => {
-            const cb   = el.querySelector('input');
-            const fits = !! el.dataset.fits;
-
-            if (mode === 'all')           cb.checked = true;
-            else if (mode === 'matching') cb.checked = fits;
-            else if (mode === 'none')     cb.checked = false;
-            else                          cb.checked = offerTouched ? manualOffer.has(cb.value) : fits;
-        });
-
-        const checked = list.querySelectorAll('input:checked').length;
-        list.classList.toggle('is-disabled', mode !== 'selected');
-
-        let text = '';
-        if (mode === 'selected') {
-            text = checked
-                ? `${checked} guru dicentang. Kelas diajukan ke mereka saat disimpan; guru kelas terisi setelah ada yang menerima.`
-                : 'Centang minimal satu guru, atau pilih opsi lain.';
-        } else if (mode === 'matching') {
-            text = ! rows.length ? 'Isi jadwal mingguan dulu.'
-                : (fitCount ? `${fitCount} guru yang cocok akan diajukan saat kelas disimpan.`
-                            : 'Belum ada guru yang cocok. Pilih "Semua guru".');
-        } else if (mode === 'all') {
-            text = 'Kelas diajukan ke semua guru aktif saat disimpan.';
-        } else {
-            text = 'Kelas disimpan tanpa diajukan. Ajukan nanti lewat halaman Edit kelas.';
-        }
-        document.getElementById('add_offer_summary').textContent = text;
     }
 
     // Gambar panel "Jadwal Tersedia Guru" + peringatan jadwal yang tidak cocok
@@ -800,6 +765,16 @@ const MEETING_PLATFORMS = {
             if (values.end_time) {
                 row.querySelector('input[name$="[end_time]"]').value = values.end_time;
             }
+
+            const focus = document.createElement('div');
+            focus.className = 'form-field focus-field';
+            focus.style.cssText = 'grid-column:1/-1; flex:0 0 100%;';
+            focus.innerHTML = `<label>Fokus Pembelajaran</label>
+                <input type="text" name="schedules[${i}][focus]" list="focus_options" maxlength="100" placeholder="mis. Membaca">`;
+            focus.querySelector('input').value = values.focus || '';
+            row.appendChild(focus);
+
+            addOfferSection(row, i, values);
 
             // Setiap perubahan jadwal -> hitung ulang guru yang tersedia
             row.addEventListener('input', () => refreshTeacherAvailability(prefix));

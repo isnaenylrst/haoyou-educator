@@ -114,7 +114,18 @@ class KelasController extends Controller
         $hasSessions = ClassSession::where('class_id', $kelas->id)->exists();
 
         // Panel "Ajukan ke Guru" (kelas belum punya guru) / "Ganti Guru" (kelas sudah punya guru)
-        [$offerFit, $offerOthers] = $this->offerCandidates($kelas);
+        $kelas->load('schedules.teacher:id,name');
+        // Pengajuan hanya untuk jadwal yang belum punya guru
+        $current         = $kelas->schedules->whereNull('effective_until');
+        $openSchedules   = $current->whereNull('teacher_id')->values();
+        $offerScheduleId = $openSchedules->firstWhere('id', request()->integer('jadwal'))?->id;
+
+        // Sebagian sudah terisi: "Semua hari" tidak boleh, pakai jadwal kosong pertama
+        if (! $offerScheduleId && $openSchedules->count() < $current->count()) {
+            $offerScheduleId = $openSchedules->first()?->id;
+        }
+
+        [$offerFit, $offerOthers] = $this->offerCandidates($kelas, $offerScheduleId);
 
         // Alamat Home Visit disimpan per pendaftaran siswa (diisi saat konversi); ditampilkan & bisa dikoreksi di sini
         $homeVisitEnrollments = $kelas->private_package_id
@@ -127,7 +138,7 @@ class KelasController extends Controller
 
         return view('admin.kelas.edit', array_merge(
             $this->formLookups(),
-            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers', 'homeVisitEnrollments'),
+            compact('kelas', 'hasSessions', 'offerFit', 'offerOthers', 'homeVisitEnrollments', 'openSchedules', 'offerScheduleId'),
             ['deleteBlocker' => $this->deleteBlocker($kelas)]
         ));
     }
@@ -137,7 +148,7 @@ class KelasController extends Controller
     ============================================================ */
     public function ubahJadwal($id)
     {
-        $kelas        = ClassModel::with(['teacher:id,name', 'level', 'schedules'])->findOrFail($id);
+        $kelas        = ClassModel::with(['level', 'schedules.teacher:id,name'])->findOrFail($id);
         $sessionsData = $this->sessionList($kelas);
 
         return view('admin.kelas.ubahjadwal', [
@@ -161,7 +172,7 @@ class KelasController extends Controller
      */
     private function teacherSlots(ClassModel $kelas, $sessionsData): array
     {
-        $ids = collect($sessionsData)->pluck('teacher_id')->push($kelas->teacher_id)->filter()->unique()->values();
+        $ids = collect($sessionsData)->pluck('teacher_id')->filter()->unique()->values();
 
         $hm  = fn ($t) => substr((string) $t, 0, 5);
         $key = fn ($teacherId) => 't' . $teacherId;
@@ -178,22 +189,20 @@ class KelasController extends Controller
             ->all();
 
         // Pola mingguan yang masih berlaku dari kelas yang sudah diterima guru
-        $weekly = ClassModel::query()
-            ->whereIn('status', self::ACTIVE_STATUSES)
-            ->where('teacher_response', 'Accepted')
+        $weekly = ClassSchedule::query()
+            ->whereNull('effective_until')
             ->whereIn('teacher_id', $ids)
-            ->with(['schedules' => fn ($q) => $q->whereNull('effective_until')])
-            ->get(['id', 'class_name', 'teacher_id'])
+            ->whereHas('class', fn ($q) => $q->whereIn('status', self::ACTIVE_STATUSES))
+            ->with('class:id,class_name')
+            ->get()
             ->groupBy('teacher_id')
-            ->mapWithKeys(fn ($classes, $tid) => [$key($tid) => $classes->flatMap(
-                fn ($k) => $k->schedules->map(fn ($sc) => [
-                    'schedule_id' => $sc->id,
-                    'class_name'  => $k->class_name,
-                    'day'         => $sc->day,
-                    'start'       => $hm($sc->start_time),
-                    'end'         => $hm($sc->end_time),
-                ])
-            )->values()->all()])
+            ->mapWithKeys(fn ($rows, $tid) => [$key($tid) => $rows->map(fn ($sc) => [
+                'schedule_id' => $sc->id,
+                'class_name'  => $sc->class->class_name,
+                'day'         => $sc->day,
+                'start'       => $hm($sc->start_time),
+                'end'         => $hm($sc->end_time),
+            ])->values()->all()])
             ->all();
 
         // Pertemuan bertanggal guru (semua yang belum dibatalkan, sama seperti scopeOverlapping)
@@ -271,11 +280,19 @@ class KelasController extends Controller
     ============================================================ */
 
     /** Guru aktif beserta kecocokannya dengan jadwal kelas. [yang cocok (di atas), yang lain] */
-    private function offerCandidates(ClassModel $kelas): array
+    private function offerCandidates(ClassModel $kelas, ?int $scheduleId = null): array
     {
         $kelas->loadMissing('schedules');
 
-        $existing = ClassTeacherOffer::where('class_id', $kelas->id)->get()->keyBy('teacher_id');
+        $existing = ClassTeacherOffer::where('class_id', $kelas->id)
+            ->where('class_schedule_id', $scheduleId)->get()->keyBy('teacher_id');
+
+        if ($scheduleId) {
+            // Salinan kelas berisi satu hari saja (tidak disimpan)
+            $sc    = $kelas->schedules->firstWhere('id', $scheduleId) ?? abort(404);
+            $kelas = (clone $kelas)->setRelation('schedules', $kelas->newCollection([$sc]));
+            $kelas->teacher_id = $sc->teacher_id;
+        }
 
         $teachers = Teacher::with('availabilities')
             ->where('status', 'Active')
@@ -315,9 +332,22 @@ class KelasController extends Controller
             'mode'          => ['required', Rule::in(['selected', 'matching', 'all'])],
             'teacher_ids'   => ['required_if:mode,selected', 'nullable', 'array'],
             'teacher_ids.*' => ['integer', 'exists:teachers,id'],
+            'class_schedule_id' => ['nullable', 'integer', Rule::exists('class_schedules', 'id')->where('class_id', $kelas->id)],
         ]);
 
-        $names = $this->offerSvc->offer($kelas, $data['mode'], $data['teacher_ids'] ?? []);
+        $scheduleId = isset($data['class_schedule_id']) ? (int) $data['class_schedule_id'] : null;
+
+        // Dicek di server juga, bukan hanya tombol yang dimatikan
+        $current = $kelas->schedules()->whereNull('effective_until')->get();
+        $filled  = $scheduleId
+            ? $current->firstWhere('id', $scheduleId)?->teacher_id !== null
+            : $current->contains(fn ($sc) => $sc->teacher_id !== null);
+
+        if ($filled) {
+            throw ValidationException::withMessages(['offer' => 'Jadwal tersebut sudah memiliki guru.']);
+        }
+
+        $names = $this->offerSvc->offer($kelas, $data['mode'], $data['teacher_ids'] ?? [], $scheduleId);
 
         return back()->with('success', $this->offerMessage($names, $kelas->teacher?->name));
     }
@@ -347,19 +377,20 @@ class KelasController extends Controller
             ])->values());
 
         // Slot guru yang sudah terpakai kelas aktif: { teacher_id: [ {class_id, class_name, day, start, end}, ... ] }
-        $teacherBusy = ClassModel::query()
-            ->whereIn('status', self::ACTIVE_STATUSES)
+        $teacherBusy = ClassSchedule::query()
+            ->whereNull('effective_until')
             ->whereNotNull('teacher_id')
-            ->with('schedules')
-            ->get(['id', 'class_name', 'teacher_id'])
+            ->whereHas('class', fn ($q) => $q->whereIn('status', self::ACTIVE_STATUSES))
+            ->with('class:id,class_name')
+            ->get()
             ->groupBy('teacher_id')
-            ->map(fn ($classes) => $classes->flatMap(fn ($k) => $k->schedules->map(fn ($sc) => [
-                'class_id'   => $k->id,
-                'class_name' => $k->class_name,
+            ->map(fn ($rows) => $rows->map(fn ($sc) => [
+                'class_id'   => $sc->class_id,
+                'class_name' => $sc->class->class_name,
                 'day'        => $sc->day,
                 'start'      => substr($sc->start_time, 0, 5),
                 'end'        => substr($sc->end_time, 0, 5),
-            ]))->values());
+            ])->values());
 
         $programPackages = ProgramPackage::with('program')
             ->orderBy('program_id')
@@ -400,6 +431,20 @@ class KelasController extends Controller
         $weeks = max(1, (int) ($package->duration_months ?? 1)) * 4;
 
         return max(1, (int) round(((int) $package->total_meetings) / $weeks));
+    }
+
+    /** ID paket yang boleh masuk kelas reguler ini: program sama DAN jumlah pertemuan per minggu sama. */
+    private function eligiblePackageIds(ClassModel $kelas)
+    {
+        $package = ProgramPackage::find($kelas->program_package_id);
+
+        if (! $package) {
+            return collect();
+        }
+
+        return ProgramPackage::where('program_id', $package->program_id)->get()
+            ->filter(fn ($p) => $this->meetingsPerWeek($p) === $this->meetingsPerWeek($package))
+            ->pluck('id');
     }
 
     /**
@@ -497,7 +542,8 @@ class KelasController extends Controller
         // Filter yang dipakai bersama oleh tabel DAN kartu statistik
         $applyCommon = function ($q) use ($request, $inRange) {
             $q->when($request->filled('search'), fn ($w) => $w->where('class_name', 'like', '%' . $request->search . '%'))
-              ->when($request->filled('teacher_id'), fn ($w) => $w->where('teacher_id', $request->teacher_id))
+              ->when($request->filled('teacher_id'), fn ($w) => $w->whereHas('schedules', fn ($s) => $s
+                  ->whereNull('effective_until')->where('teacher_id', $request->teacher_id)))
               // "Ada yang berjalan / tidak berjalan" (jurnal guru), dalam rentang tanggal kalau diisi
               ->when($request->filled('jalan'), function ($w) use ($request, $inRange) {
                   $status = $request->jalan === 'berjalan' ? 'Conducted' : 'Cancelled';
@@ -528,7 +574,7 @@ class KelasController extends Controller
         };
 
         $classes = ClassModel::query()
-            ->with(['programPackage.program', 'privatePackage', 'teacher', 'level', 'schedules'])
+            ->with(['programPackage.program', 'privatePackage', 'level', 'schedules.teacher'])
             ->withCount([
                 'enrollments as students_count' => fn ($q) => $q->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES),
             ])
@@ -612,7 +658,7 @@ class KelasController extends Controller
     {
         $data = $this->validated($request);
 
-        $offered = null;
+        $offered = [];
 
         $kelas = DB::transaction(function () use ($data, $request, &$offered) {
             $kelas = new ClassModel();
@@ -632,7 +678,10 @@ class KelasController extends Controller
                 'meeting_platform'   => $data['meeting_platform'],
             ])->save();
 
-            $this->scheduleSvc->createSchedules($kelas, $data['schedules']);
+            $this->scheduleSvc->createSchedules($kelas, array_map(
+                fn ($row) => Arr::except($row, ['offer_mode', 'offer_teacher_ids', 'focus']),
+                $data['schedules']
+            ));
 
             // Bangkitkan pertemuan bertanggal (class_sessions) supaya kelas muncul di Jadwal.
             // Kalau jadwal bentrok (guru/ruang), seluruh transaksi dibatalkan.
@@ -643,19 +692,37 @@ class KelasController extends Controller
                 $this->markSessionsHomeVisit($kelas);
             }
 
-            // Ajukan ke guru dalam transaksi yang sama: kalau pengajuannya gagal (mis. tidak ada guru
-            // yang dicentang), kelas ikut dibatalkan dan admin diminta memperbaiki pilihannya.
-            $mode = $data['offer_mode'] ?? 'none';
+            $this->saveFocus($kelas, $data['schedules']);
 
-            if ($mode !== 'none') {
-                $offered = $this->offerSvc->offer($kelas, $mode, $data['offer_teacher_ids'] ?? []);
+            // Ajukan per hari, dalam transaksi yang sama (gagal satu = kelas batal dibuat)
+            foreach ($data['schedules'] as $row) {
+                $mode = $row['offer_mode'] ?? 'none';
+
+                if ($mode === 'none') {
+                    continue;
+                }
+
+                $schedule = $kelas->schedules()
+                    ->where('day', $row['day'])
+                    ->where('start_time', 'like', $row['start_time'] . '%')
+                    ->firstOrFail();
+
+                try {
+                    $names = $this->offerSvc->offer($kelas, $mode, $row['offer_teacher_ids'] ?? [], $schedule->id);
+                } catch (ValidationException $e) {
+                    throw ValidationException::withMessages([
+                        'offer' => "{$row['day']}: " . collect($e->errors())->flatten()->first(),
+                    ]);
+                }
+
+                $offered[] = "{$row['day']} ke {$names->count()} guru";
             }
 
             return $kelas;
         });
 
         $message = 'Kelas berhasil ditambahkan. ' . ($offered
-            ? $this->offerMessage($offered)
+            ? 'Diajukan: ' . implode(', ', $offered) . '.'
             : 'Belum diajukan ke guru, ajukan lewat halaman Edit kelas.');
 
         return redirect()->route('admin.kelas')->with('success', $message);
@@ -675,7 +742,7 @@ class KelasController extends Controller
         $oldMode        = $kelas->delivery_mode;
         $data        = $this->validated($request, $kelas, $hasSessions);
 
-        DB::transaction(function () use ($kelas, $data, $hasSessions, $oldMode) {
+        DB::transaction(function () use ($request, $kelas, $data, $hasSessions, $oldMode) {
             // Tipe & paket sengaja TIDAK diubah setelah kelas dibuat.
             $kelas->forceFill([
                 'level_id'      => $data['level_id'],
@@ -702,6 +769,12 @@ class KelasController extends Controller
                 $this->syncSchedules($kelas, $data['schedules']);
             } elseif ($oldMode !== $data['delivery_mode']) {
                 $this->applyDeliveryModeChange($kelas, $oldMode, $data['delivery_mode'], $data['schedules']);
+            }
+
+            // Fokus boleh diubah kapan saja, termasuk setelah pertemuan dibuat
+            $this->saveFocus($kelas, $data['schedules'] ?? []);
+            foreach ((array) $request->input('focus') as $id => $focus) {
+                $kelas->schedules()->where('id', $id)->update(['focus' => $focus ?: null]);
             }
         });
 
@@ -935,6 +1008,12 @@ class KelasController extends Controller
             'schedules.*.start_time' => ['required', 'date_format:H:i'],
             'schedules.*.end_time'   => ['required', 'date_format:H:i', 'after:schedules.*.start_time'],
             'schedules.*.room'       => ['nullable', 'string', 'max:255'],
+            'schedules.*.focus'               => ['nullable', 'string', 'max:100'],
+            'focus'                           => ['nullable', 'array'],
+            'focus.*'                         => ['nullable', 'string', 'max:100'],
+            'schedules.*.offer_mode'          => ['nullable', Rule::in(['selected', 'matching', 'all', 'none'])],
+            'schedules.*.offer_teacher_ids'   => ['nullable', 'array'],
+            'schedules.*.offer_teacher_ids.*' => ['integer', 'exists:teachers,id'],
 
             // Alamat Home Visit per pendaftaran (kunci = id pendaftaran); hanya dipakai kalau mode Home Visit
             'home_visit_addresses'   => ['nullable', 'array'],
@@ -1187,6 +1266,21 @@ class KelasController extends Controller
     }
 
 
+    /** Simpan fokus per hari (baris dicocokkan lewat hari + jam mulai). */
+    private function saveFocus(ClassModel $kelas, array $rows): void
+    {
+        foreach ($rows as $row) {
+            if (empty($row['focus'])) {
+                continue;
+            }
+
+            $kelas->schedules()
+                ->where('day', $row['day'])
+                ->where('start_time', 'like', substr($row['start_time'], 0, 5) . '%')
+                ->update(['focus' => $row['focus']]);
+        }
+    }
+
     private function syncSchedules(ClassModel $kelas, array $rows): void
     {
         $existing = $kelas->schedules()->get()->keyBy('id');
@@ -1268,10 +1362,8 @@ class KelasController extends Controller
         if ($isPrivate) {
             $waitingQuery->where('private_package_id', $kelas->private_package_id);
         } else {
-            $programId = $kelas->programPackage?->program_id;
             $waitingQuery
-                ->whereNotNull('program_package_id')
-                ->whereHas('programPackage', fn ($q) => $q->where('program_id', $programId))
+                ->whereIn('program_package_id', $this->eligiblePackageIds($kelas))
                 ->whereHas('student', fn ($q) => $q->where('current_level_id', $kelas->level_id));
         }
 
@@ -1328,7 +1420,8 @@ class KelasController extends Controller
 
         $students = Student::query()
             ->where('status', 'Active')
-            ->when(! $isPrivate, fn ($q) => $q->where('current_level_id', $kelas->level_id))
+            ->when(! $isPrivate, fn ($q) => $q->where('current_level_id', $kelas->level_id)
+                ->whereHas('enrollments', fn ($e) => $e->whereIn('program_package_id', $this->eligiblePackageIds($kelas))))
             ->when($keyword !== '', fn ($q) => $q->where('name', 'like', "%{$keyword}%"))
             ->with('candidateStudent.availableSchedules')
             ->orderBy('name')
@@ -1378,8 +1471,7 @@ class KelasController extends Controller
 
                 $matches = $isPrivate
                     ? $enrollment->private_package_id === $locked->private_package_id
-                    : $enrollment->program_package_id
-                        && optional($enrollment->programPackage)->program_id === $locked->programPackage?->program_id
+                    : $this->eligiblePackageIds($locked)->contains($enrollment->program_package_id)
                         && optional($enrollment->student)->current_level_id === $locked->level_id;
 
                 if (! $matches) {
@@ -1398,6 +1490,13 @@ class KelasController extends Controller
                 if (! $isPrivate && $student->current_level_id !== $locked->level_id) {
                     throw ValidationException::withMessages([
                         'student_id' => 'Level siswa ini tidak sesuai dengan level kelas.',
+                    ]);
+                }
+
+                if (! $isPrivate && ! $student->enrollments()
+                        ->whereIn('program_package_id', $this->eligiblePackageIds($locked))->exists()) {
+                    throw ValidationException::withMessages([
+                        'student_id' => 'Program yang diambil siswa ini tidak sesuai (program atau jumlah pertemuan per minggu berbeda).',
                     ]);
                 }
 
@@ -1575,7 +1674,7 @@ class KelasController extends Controller
                 'room'           => $s->room,
                 'location_type'  => $s->location_type,
                 'teacher'        => $s->teacher?->name,
-                'teacher_id'     => $s->teacher_id ?? $kelas->teacher_id,
+                'teacher_id'     => $s->teacher_id ?? $s->schedule?->teacher_id,
                 'schedule_id'    => $s->class_schedule_id,
                 'replacement'    => $this->leaveReplacement($leaves, $s),
                 'status'         => $s->status,

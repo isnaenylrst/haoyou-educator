@@ -219,6 +219,9 @@
                             $classId = $e->class_id;
 
                             return [
+                                'id'       => $e->id,
+                                'enrollment' => $e,
+                                'outstanding' => (bool) $e->has_outstanding,
                                 'waiting'  => $e->status === 'Waiting Class',
                                 'kelas'    => $priv ? ($e->privatePackage->package_name ?? 'Private') : ($e->class?->class_name ?? '-'),
                                 'category' => $category,
@@ -320,164 +323,139 @@
                             @endforelse
                         </td>
 
+                        {{-- Status (satu baris per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @php
-                                $statusClass = match ($student->status) {
-                                    'Active' => 'badge-completed',
-                                    'Inactive' => 'badge-hot',
-                                    'Graduated' => 'badge-cold',
-                                    default => '',
-                                };
-                                $statusLabel = match ($student->status) {
-                                    'Active' => 'Aktif',
-                                    'Inactive' => 'Cuti',
-                                    'Graduated' => 'Lulus',
-                                    default => $student->status,
-                                };
-                            @endphp
-                            <span class="badge {{ $statusClass }}">
-                                <span class="badge-dot"></span>
-                                {{ $statusLabel }}
-                            </span>
+                            @forelse ($lines as $line)
+                                @php
+                                    $e   = $line['enrollment'];
+                                    $end = $e->class?->end_date ? \Illuminate\Support\Carbon::parse($e->class->end_date) : null;
+                                    $done = $e->status === 'Completed' || in_array($e->class?->status, ['Completed', 'Closed'], true);
+
+                                    // Status manual siswa (Cuti/Lulus) tetap diutamakan; selebihnya mengikuti kelas program ini
+                                    [$statusLabel, $statusClass] = match (true) {
+                                        $student->status === 'Graduated' => ['Lulus', 'badge-cold'],
+                                        $student->status === 'Inactive'  => ['Cuti', 'badge-hot'],
+                                        $done && $end && $end->lt(today()->subDays(30)) => ['Lulus', 'badge-cold'],
+                                        $done   => ['Cuti', 'badge-hot'],
+                                        default => ['Aktif', 'badge-completed'],
+                                    };
+                                @endphp
+                                <div style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    <span class="badge {{ $statusClass }}"><span class="badge-dot"></span>{{ $statusLabel }}</span>
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">{{ $student->points }}</td>
 
-                        {{-- Follow Up lanjut program --}}
-                        @php
-                            $latestEnrollmentId = $latestEnrollmentIds[$student->id] ?? null;
-                            $fu = $latestEnrollmentId ? ($followUps[$latestEnrollmentId] ?? null) : null;
-
-                            // Data untuk pesan WhatsApp di modal follow up
-                            $latestEnr     = $latestEnrollmentId ? $student->enrollments->firstWhere('id', $latestEnrollmentId) : null;
-                            $waProgram     = trim((string) ($latestEnr?->class?->class_name ?? $kelasAktifLabel));
-                            $waProgram     = $waProgram === '-' ? '' : $waProgram;
-                            $waEndDate     = $latestEnr?->class?->end_date
-                                ? \Illuminate\Support\Carbon::parse($latestEnr->class->end_date)->translatedFormat('d M Y')
-                                : '';
-                            $waPhone       = $student->user?->phone ?? $student->candidateStudent?->phone ?? '';
-                            $waParentPhone = $student->candidateStudent?->parent_phone ?? '';
-                            // Warna badge diatur admin di halaman Template Follow Up
-                            $fuBadge = $fu ? ($followUpStatusColors[$fu->status] ?? 'badge-pending') : '';
-                        @endphp
-                        <td class="fu-cell" style="text-align: center; vertical-align: middle;"
-                            @if ($latestEnrollmentId)
-                                data-url="{{ route('admin.siswa.followup', $student) }}"
-                                data-name="{{ $student->name }}"
-                                data-status="{{ $fu?->status }}"
-                                data-program="{{ $waProgram }}"
-                                data-end-date="{{ $waEndDate }}"
-                                data-phone="{{ $waPhone }}"
-                                data-parent-phone="{{ $waParentPhone }}"
-                                onclick="openFollowUpModal(this)"
-                                title="Klik untuk mencatat follow up lanjut program"
-                            @endif>
-                            @if ($fu)
-                                <span class="badge {{ $fuBadge }}">
-                                    <span class="badge-dot"></span>
-                                    {{ $fu->status }}
-                                </span>
-                                <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
-                            @elseif ($latestEnrollmentId)
-                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
-                            @else
-                                <span class="cand-sub">-</span>
-                            @endif
-                        </td>
-
-                        {{-- Catatan Admin --}}
-                        @php $adminNote = trim($student->admin_note ?? ''); @endphp
-                        <td class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
-                            style="vertical-align: middle;"
-                            data-url="{{ route('admin.siswa.note', $student) }}"
-                            data-name="{{ $student->name }}"
-                            data-note="{{ $adminNote }}"
-                            onclick="openNoteModal(this)"
-                            title="Klik untuk menulis / mengubah catatan">
-                            @if ($adminNote !== '')
-                                {{ $adminNote }}
-                            @else
-                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
-                            @endif
-                        </td>
-
-                        {{-- Action --}}
+                        {{-- Follow Up (per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @php
-                                $hasOutstanding = (bool) ($student->has_outstanding ?? false);
+                            @forelse ($lines as $line)
+                                @php
+                                    $e  = $line['enrollment'];
+                                    $fu = $followUps[$e->id] ?? null;
+                                @endphp
+                                <div class="fu-cell" style="{{ $lineStyle }}flex-direction:column;gap:0;cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
+                                     data-url="{{ route('admin.siswa.followup', [$student, 'enrollment' => $e->id]) }}"
+                                     data-name="{{ $student->name }}"
+                                     data-status="{{ $fu?->status }}"
+                                     data-program="{{ $e->class?->class_name ?? $line['category'] }}"
+                                     data-end-date="{{ $e->class?->end_date ? \Illuminate\Support\Carbon::parse($e->class->end_date)->translatedFormat('d M Y') : '' }}"
+                                     data-phone="{{ $student->user?->phone ?? $student->candidateStudent?->phone }}"
+                                     data-parent-phone="{{ $student->candidateStudent?->parent_phone }}"
+                                     onclick="openFollowUpModal(this)" title="Follow up {{ $line['category'] }}">
+                                    @if ($fu)
+                                        <span class="badge {{ $followUpStatusColors[$fu->status] ?? 'badge-pending' }}">{{ $fu->status }}</span>
+                                        <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
+                                    @else
+                                        <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                                    @endif
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
+                        </td>
 
-                                // Kelas pengganti hanya untuk siswa aktif yang sedang punya kelas berjalan
-                                $classStatus = $activeEnrollment?->class?->status;
-                                $canReplace  = $student->status === 'Active'
-                                    && $activeEnrollment
-                                    && ! $isWaitingClass
-                                    && $activeEnrollment->class_id
-                                    && in_array($classStatus, ['Open', 'Running'], true);
+                        {{-- Catatan Admin (per program) --}}
+                        <td style="vertical-align: middle;">
+                            @forelse ($lines as $line)
+                                @php $adminNote = trim($line['enrollment']->admin_note ?? ''); @endphp
+                                <div class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
+                                     style="{{ $lineStyle }}cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
+                                     data-url="{{ route('admin.siswa.note', [$student, 'enrollment' => $line['id']]) }}"
+                                     data-name="{{ $student->name }}"
+                                     data-note="{{ $adminNote }}"
+                                     onclick="openNoteModal(this)" title="{{ $adminNote ?: 'Tulis catatan' }}">
+                                    @if ($adminNote !== '')
+                                        <span style="max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">{{ $adminNote }}</span>
+                                    @else
+                                        <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                                    @endif
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
+                        </td>
 
-                                $replaceHint = $canReplace
-                                    ? 'Tambah Kelas Pengganti'
-                                    : match (true) {
-                                        ! $activeEnrollment           => 'Kelas pengganti tidak tersedia: siswa tidak sedang mengikuti kelas',
-                                        $isWaitingClass               => 'Kelas pengganti tidak tersedia: siswa masih menunggu kelas',
-                                        $student->status !== 'Active' => 'Kelas pengganti tidak tersedia: siswa tidak aktif',
-                                        default                       => 'Kelas pengganti tidak tersedia: kelas sudah selesai',
-                                    };
-
-                                // Tambah Program mengikuti syarat yang sama dengan Kelas Pengganti
-                                $addHint = $canReplace
-                                    ? 'Tambah Program (diikuti bersamaan)'
-                                    : str_replace('Kelas pengganti tidak tersedia', 'Tambah program tidak tersedia', $replaceHint);
-                            @endphp
-
-                            <div class="row-actions">
-                                {{-- 1. Detail & Edit --}}
-                                <a class="icon-btn hv hv-edit" title="Detail & Edit"
-                                   href="{{ route('admin.siswa.detail', $student) }}">
-                                    <i class="fa-regular fa-pen-to-square"></i>
-                                </a>
-
-                                {{-- 2. Kelas Pengganti --}}
-                                @if ($canReplace)
-                                    <a class="icon-btn hv hv-replace" title="{{ $replaceHint }}"
-                                       href="{{ route('admin.siswa.replacement', $student) }}">
-                                        <i class="fa-solid fa-calendar-plus"></i>
+                        {{-- Aksi (satu set tombol per program) --}}
+                        <td style="text-align: center; vertical-align: middle;">
+                            @forelse ($lines as $line)
+                                @php
+                                    $canReplace = $student->status === 'Active' && ! $line['waiting']
+                                        && in_array($line['enrollment']->class?->status, ['Open', 'Running'], true);
+                                    $q = [$student, 'enrollment' => $line['id']];
+                                @endphp
+                                <div class="row-actions" style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    <a class="icon-btn hv hv-edit" title="Detail & Edit" href="{{ route('admin.siswa.detail', $student) }}">
+                                        <i class="fa-regular fa-pen-to-square"></i>
                                     </a>
-                                @else
-                                    <button type="button" class="icon-btn is-disabled" disabled title="{{ $replaceHint }}">
-                                        <i class="fa-solid fa-calendar-plus"></i>
-                                    </button>
-                                @endif
 
-                                {{-- 3. Assign Kelas / Lanjutkan Pembayaran / Lanjut Program --}}
-                                @if ($isWaitingClass)
-                                    <button type="button" class="icon-btn hv hv-assign" title="Assign Kelas"
-                                            onclick="openAssignClassModal({{ $activeEnrollment->id }})">
-                                        <i class="fa-solid fa-chalkboard-user"></i>
-                                    </button>
-                                @elseif ($hasOutstanding)
-                                    <a class="icon-btn hv hv-pay" title="Lanjutkan Pembayaran"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}">
-                                        <i class="fa-solid fa-money-bill-wave"></i>
+                                    @if ($canReplace)
+                                        <a class="icon-btn hv hv-replace" title="Tambah Kelas Pengganti" href="{{ route('admin.siswa.replacement', $q) }}">
+                                            <i class="fa-solid fa-calendar-plus"></i>
+                                        </a>
+                                    @else
+                                        <button type="button" class="icon-btn is-disabled" disabled title="Kelas pengganti tidak tersedia">
+                                            <i class="fa-solid fa-calendar-plus"></i>
+                                        </button>
+                                    @endif
+
+                                    @if ($line['waiting'])
+                                        <button type="button" class="icon-btn hv hv-assign" title="Assign Kelas"
+                                                onclick="openAssignClassModal({{ $line['id'] }})">
+                                            <i class="fa-solid fa-chalkboard-user"></i>
+                                        </button>
+                                    @else
+                                        <a class="icon-btn hv {{ $line['outstanding'] ? 'hv-pay' : 'hv-next' }}"
+                                           title="{{ $line['outstanding'] ? 'Lanjutkan Pembayaran' : 'Lanjut Program Berikutnya' }}"
+                                           href="{{ route('admin.siswa.continue.program', $q) }}">
+                                            <i class="fa-solid {{ $line['outstanding'] ? 'fa-money-bill-wave' : 'fa-forward' }}"></i>
+                                        </a>
+                                    @endif
+
+                                    @if ($canReplace)
+                                        <a class="icon-btn hv hv-add" title="Tambah Program"
+                                           href="{{ route('admin.siswa.continue.program', $q + ['tambah' => 1]) }}">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </a>
+                                    @else
+                                        <button type="button" class="icon-btn is-disabled" disabled title="Tambah program tidak tersedia">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </button>
+                                    @endif
+                                </div>
+                            @empty
+                                <div class="row-actions">
+                                    <a class="icon-btn hv hv-edit" title="Detail & Edit" href="{{ route('admin.siswa.detail', $student) }}">
+                                        <i class="fa-regular fa-pen-to-square"></i>
                                     </a>
-                                @else
-                                    <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}">
+                                    <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya" href="{{ route('admin.siswa.continue.program', $student) }}">
                                         <i class="fa-solid fa-forward"></i>
                                     </a>
-                                @endif
-
-                                {{-- 4. Tambah Program (diikuti bersamaan dengan program yang sedang berjalan) --}}
-                                @if ($canReplace)
-                                    <a class="icon-btn hv hv-add" title="{{ $addHint }}"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}?tambah=1">
-                                        <i class="fa-solid fa-layer-group"></i>
-                                    </a>
-                                @else
-                                    <button type="button" class="icon-btn is-disabled" disabled title="{{ $addHint }}">
-                                        <i class="fa-solid fa-layer-group"></i>
-                                    </button>
-                                @endif
-                            </div>
+                                </div>
+                            @endforelse
                         </td>
                     </tr>
                 @empty

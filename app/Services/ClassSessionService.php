@@ -141,9 +141,12 @@ class ClassSessionService
                     break;
                 }
 
-                if ($class->teacher_id) {
+                // Guru per hari; kalau kosong, pakai guru kelas
+                $teacherId = $pattern->teacher_id ?? $class->teacher_id;
+
+                if ($teacherId) {
                     $this->schedules->assertTeacherFreeOn(
-                        (int) $class->teacher_id,
+                        (int) $teacherId,
                         $date,
                         $pattern->start_time,
                         $pattern->end_time,
@@ -169,7 +172,7 @@ class ClassSessionService
                     'end_time' => $pattern->end_time,
                     // Home Visit tidak memakai ruangan
                     'room' => $location === 'Home Visit' ? null : $pattern->room,
-                    'teacher_id' => $class->teacher_id,
+                    'teacher_id' => $teacherId,
                     'location_type' => $location,
                     'status' => 'Scheduled',
                 ]);

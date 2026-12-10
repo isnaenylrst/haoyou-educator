@@ -28,6 +28,7 @@ class ClassSession extends Model
         'status',
         'original_date',
         'change_reason',
+        'focus',
     ];
 
     protected $casts = [

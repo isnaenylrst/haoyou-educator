@@ -1101,6 +1101,8 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.replacement.bill');
         Route::get('/{siswa}/kelas-pengganti/tagihan/{bill}/invoice', [SiswaController::class, 'replacementBillInvoice'])
             ->name('siswa.replacement.bill.invoice');
+        Route::put('/siswa/{siswa}/akun', [SiswaController::class, 'updateAccount'])
+            ->name('siswa.account');
     });
 
     // ENROLLMENTS

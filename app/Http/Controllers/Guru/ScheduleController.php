@@ -152,6 +152,14 @@ class ScheduleController extends Controller
             })
             ->get()
             ->map(function ($c) use ($myAvailabilities, $teacher) {
+                // Tawaran per hari: tampilkan & cek hanya hari yang diajukan ke guru ini
+                $ids = $c->teacherOffers()->where('teacher_id', $teacher->id)
+                    ->where('status', 'Pending')->pluck('class_schedule_id');
+
+                if ($ids->isNotEmpty() && ! $ids->contains(null)) {
+                    $c->setRelation('schedules', $c->schedules->whereIn('id', $ids)->values());
+                }
+
                 $c->fits         = TeacherAvailabilityService::coversClass($myAvailabilities, $c);
                 $c->conflict     = TeacherAvailabilityService::conflictWith($teacher->id, $c);
                 $c->urgency_info = TeacherAvailabilityUrgencyService::evaluateClass($c);
