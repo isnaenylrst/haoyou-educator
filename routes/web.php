@@ -117,6 +117,8 @@ Route::get('/', [LandingController::class, 'index'])
 Route::get('/konsultasi-gratis', [LandingController::class, 'konsultasiGratis'])
     ->name('konsultasi.gratis');
 
+Route::post('/trial-gratis', [LandingController::class, 'trialGratis'])->name('trial.gratis');
+
 /*
 |--------------------------------------------------------------------------
 | LOGIN
