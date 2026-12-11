@@ -390,12 +390,8 @@ class ConvertController extends Controller
             'payment_scheme' => 'nullable|in:Lunas,Termin',
             'discount'       => 'nullable|numeric|min:0',
             'notes'          => 'nullable|string|max:1000',
-            'amount_paid'    => 'required|numeric|min:1',
-            'payment_method' => 'required|string|max:100',
             'payment_date'   => 'required|date|before_or_equal:today',
-            'proof'          => 'required|file|mimes:jpg,jpeg,png,pdf|max:4096',
         ] + RegistrationFormService::manualRules('form_manual'), [
-            'proof.required'               => 'Bukti pembayaran wajib diupload.',
             'payment_date.before_or_equal' => 'Tanggal pembayaran tidak boleh di masa depan.',
         ]);
 
@@ -405,6 +401,20 @@ class ConvertController extends Controller
 
         // Skema, diskon, total tagihan, jumlah termin, dan tanggal jatuh tempo (aturan sama dengan simpan tagihan)
         $plan = $this->resolvePlan($validated, $isPrivate, $package, $this->homeVisitFee($draft, $isPrivate, $package));
+
+        // Program gratis (total Rp 0): tidak ada DP, metode, maupun bukti. Dicatat langsung sebagai Lunas.
+        $free = $plan['totalBill'] <= 0;
+
+        $validated += $request->validate([
+            'amount_paid'    => $free ? 'nullable|numeric|min:0' : 'required|numeric|min:1',
+            'payment_method' => $free ? 'nullable|string|max:100' : 'required|string|max:100',
+            'proof'          => ($free ? 'nullable' : 'required') . '|file|mimes:jpg,jpeg,png,pdf|max:4096',
+        ], [
+            'proof.required' => 'Bukti pembayaran wajib diupload.',
+        ]);
+
+        $validated['amount_paid']    = $free ? 0 : $validated['amount_paid'];
+        $validated['payment_method'] = $validated['payment_method'] ?? 'Cash';
 
         $scheme          = $plan['scheme'];
         $registrationFee = $plan['registrationFee'];
@@ -419,13 +429,13 @@ class ConvertController extends Controller
         $minDp = $this->payments->minimumDownPayment($registrationFee, $activityFee, $totalBill);
         $paidNow = round((float) $validated['amount_paid'], 2);
 
-        if ($paidNow + 0.005 < $minDp) {
+        if (! $free && $paidNow + 0.005 < $minDp) {
             throw ValidationException::withMessages([
                 'amount_paid' => 'Minimal DP Rp' . number_format($minDp, 0, ',', '.') . ' (biaya pendaftaran).',
             ]);
         }
 
-        if ($paidNow > round($totalBill, 2) + 0.005) {
+        if (! $free && $paidNow > round($totalBill, 2) + 0.005) {
             throw ValidationException::withMessages([
                 'amount_paid' => 'Nominal melebihi total tagihan (Rp' . number_format($totalBill, 0, ',', '.') . ').',
             ]);
@@ -439,7 +449,7 @@ class ConvertController extends Controller
         // yang sama dan dialokasikan PaymentInstallmentService: pendaftaran, aktivitas, Home Visit, lalu les.
         $homeVisit = $isPrivate && ! empty($draft['home_visit']) && empty($draft['join_class_id']);
 
-        $proofPath = $request->file('proof')->store('bukti-pembayaran', 'public');
+        $proofPath = $request->hasFile('proof') ? $request->file('proof')->store('bukti-pembayaran', 'public') : null;
 
         try {
             $enrollment = DB::transaction(function () use ($validated, $draft, $candidateStudent, $isPrivate, $levelId, $proofPath, $registrationFee, $activityFee, $discount, $totalBill, $scheme, $terminCount, $formManual, $homeVisit, $draftRow) {
@@ -583,7 +593,9 @@ class ConvertController extends Controller
                 return $enrollment;
             });
         } catch (\Throwable $e) {
-            Storage::disk('public')->delete($proofPath); // jangan tinggalkan file yatim
+            if ($proofPath) {
+                Storage::disk('public')->delete($proofPath); // jangan tinggalkan file yatim
+            }
             throw $e;
         }
 
@@ -818,9 +830,12 @@ class ConvertController extends Controller
             : (float) $this->payments->packageTotalFor($package, $isPrivate);
         $baseTotal       = $lesTotal + $registrationFee + $activityFee + $homeVisitFee;
 
-        if ($discount >= $baseTotal) {
+        // Program gratis (total Rp 0): diskon kosong/0 boleh, diskon > 0 tidak masuk akal
+        if ($discount > 0 && $discount >= $baseTotal) {
             throw ValidationException::withMessages([
-                'discount' => 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
+                'discount' => $baseTotal <= 0
+                    ? 'Program ini gratis (total tagihan Rp0), tidak perlu diskon.'
+                    : 'Diskon harus lebih kecil dari total tagihan (Rp' . number_format($baseTotal, 0, ',', '.') . ').',
             ]);
         }
 

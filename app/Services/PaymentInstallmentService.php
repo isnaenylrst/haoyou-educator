@@ -96,9 +96,9 @@ class PaymentInstallmentService
         ?string $proofPath = null,
         ?string $invoiceNumber = null,
     ): Payment {
-        if ($amount <= 0) {
+        if ($amount < 0) {
             throw ValidationException::withMessages([
-                'amount_paid' => 'Nominal bayar harus lebih dari 0.',
+                'amount_paid' => 'Nominal bayar tidak boleh negatif.',
             ]);
         }
 
@@ -119,9 +119,22 @@ class PaymentInstallmentService
 
             $totalBill = $this->totalBillFor($enrollment);
 
-            if (! $totalBill) {
+            if ($totalBill === null) {
                 throw ValidationException::withMessages([
                     'enrollment_id' => 'Enrollment ini tidak punya paket (program/private) yang valid, tidak bisa hitung tagihan.',
+                ]);
+            }
+
+            // Program gratis (tagihan Rp 0): tidak ada yang perlu dibayar, nominal 0 dicatat sebagai Lunas
+            $isFree = $totalBill <= 0;
+
+            if ($isFree) {
+                $amount = 0.0;
+            }
+
+            if ($amount <= 0 && ! $isFree) {
+                throw ValidationException::withMessages([
+                    'amount_paid' => 'Nominal bayar harus lebih dari 0.',
                 ]);
             }
 
@@ -155,13 +168,19 @@ class PaymentInstallmentService
             // Aturan nominal & tahap (dibaca setelah enrollment terkunci)
             $next = $this->nextPayment($enrollment);
 
-            if ($next === null) {
+            if ($isFree) {
+                if ($enrollment->packagePayments()->exists()) {
+                    throw ValidationException::withMessages([
+                        'amount_paid' => 'Tagihan enrollment ini sudah lunas.',
+                    ]);
+                }
+
+                $stage = 'Lunas';
+            } elseif ($next === null) {
                 throw ValidationException::withMessages([
                     'amount_paid' => 'Tagihan enrollment ini sudah lunas.',
                 ]);
-            }
-
-            if ($next['exact']) {
+            } elseif ($next['exact']) {
                 if (abs($amount - $next['amount']) > 0.01) {
                     throw ValidationException::withMessages([
                         'amount_paid' => "Pembayaran {$next['stage']} harus sebesar Rp"
@@ -182,7 +201,7 @@ class PaymentInstallmentService
                 $stage = $remaining <= 0 ? 'Lunas' : 'DP';
             }
 
-            return Payment::create([
+            $payment = Payment::create([
                 'enrollment_id' => $enrollment->id,
                 // Pembayaran pertama memakai nomor invoice tagihan yang sudah diterbitkan sebelum bayar (kalau ada)
                 'invoice_number' => $invoiceNumber ?: $this->generateInvoiceNumber(),
@@ -196,6 +215,16 @@ class PaymentInstallmentService
                 'payment_proof_path' => $proofPath,
                 'status' => $remaining <= 0 ? 'Paid' : 'Partial',
             ]);
+
+            // Sisa 0 = enrollment lunas: semua pembayaran paketnya (DP, termin sebelumnya) ikut berstatus Paid
+            if ($remaining <= 0) {
+                Payment::query()
+                    ->where('enrollment_id', $enrollment->id)
+                    ->where('payment_type', Payment::TYPE_PACKAGE)
+                    ->update(['status' => 'Paid']);
+            }
+
+            return $payment;
         });
     }
 
@@ -206,9 +235,13 @@ class PaymentInstallmentService
      */
     public function minimumDownPayment(float $registrationFee, float $activityFee, float $totalBill): float
     {
+        if ($totalBill <= 0) {
+            return 0.0;   // program gratis: tidak ada DP
+        }
+
         $min = $registrationFee > 0 ? $registrationFee : $activityFee;
 
-        return round(min(max($min, 1), max($totalBill, 1)), 2);
+        return round(min(max($min, 1), $totalBill), 2);
     }
 
     /**

@@ -113,11 +113,18 @@ class PembayaranController extends Controller
                     'privatePackage',
                     'packagePayments:id,enrollment_id,payment_stage',
                 ])
-                ->when($request->payment_status === 'lunas', fn ($q) => $q->whereRaw(self::PAID_SQL . ' >= ' . self::BILL_SQL))
+                // Lunas = sisa 0 dan enrollment punya paket (tagihan Rp 0 karena program gratis tetap Lunas)
+                ->when($request->payment_status === 'lunas', fn ($q) => $q
+                    ->where(fn ($w) => $w->whereNotNull('class_enrollments.program_package_id')
+                        ->orWhereNotNull('class_enrollments.private_package_id')
+                        ->orWhereRaw(self::BILL_SQL . ' > 0'))
+                    ->whereRaw(self::PAID_SQL . ' >= ' . self::BILL_SQL))
                 ->when($request->payment_status === 'sebagian', fn ($q) => $q->whereRaw(
                     self::PAID_SQL . ' > 0 and ' . self::PAID_SQL . ' < ' . self::BILL_SQL
                 ))
-                ->when($request->payment_status === 'belum', fn ($q) => $q->whereRaw(self::PAID_SQL . ' = 0'))
+                ->when($request->payment_status === 'belum', fn ($q) => $q->whereRaw(
+                    self::PAID_SQL . ' = 0 and ' . self::BILL_SQL . ' > 0'
+                ))
                 // yang masih punya sisa tagihan tampil duluan
                 ->orderByRaw('(' . self::BILL_SQL . ' - ' . self::PAID_SQL . ' > 0) desc')
                 ->latest('id')
@@ -146,14 +153,17 @@ class PembayaranController extends Controller
            Terkumpul: semua jenis pembayaran (paket + biaya tambahan) menurut tanggal bayar,
            mengikuti filter cari dan jenis. */
         $rows = $this->scopedEnrollments($request, $from, $to)
-            ->select('class_enrollments.id', 'class_enrollments.student_id')
+            ->select('class_enrollments.id', 'class_enrollments.student_id',
+                     'class_enrollments.program_package_id', 'class_enrollments.private_package_id')
             ->selectRaw(self::BILL_SQL . ' as total_bill')
             ->selectRaw(self::PAID_SQL . ' as total_paid')
             ->get();
 
         $unpaidRows = $rows->filter(fn ($e) => $e->total_bill - $e->total_paid > 0);
 
-        $paidCount   = $rows->filter(fn ($e) => $e->total_bill > 0 && $e->total_bill - $e->total_paid <= 0)->count();
+        // Lunas = sisa 0 dan punya paket (tagihan Rp 0 karena program gratis tetap dihitung lunas)
+        $paidCount   = $rows->filter(fn ($e) => ($e->total_bill > 0 || $e->program_package_id || $e->private_package_id)
+                                                && $e->total_bill - $e->total_paid <= 0)->count();
         $outstanding = $unpaidRows->sum(fn ($e) => $e->total_bill - $e->total_paid);
         $unpaidCount = $unpaidRows->pluck('student_id')->unique()->count();
 
@@ -200,6 +210,8 @@ class PembayaranController extends Controller
             'total_bill'   => $this->payments->totalBillFor($enrollment),
             'total_paid'   => $this->payments->totalPaid($enrollment),
             'remaining'    => $this->payments->remainingBill($enrollment),
+            'is_paid'      => $this->payments->totalBillFor($enrollment) !== null
+                                && $this->payments->isFullyPaid($enrollment),
             'next_payment' => $this->payments->nextPayment($enrollment),
             'payments' => $payments->map(fn (Payment $p) => [
                 'id'             => $p->id,

@@ -178,13 +178,15 @@
                             $bill      = (float) $enrollment->total_bill;
                             $paid      = (float) $enrollment->total_paid;
                             $remaining = max($bill - $paid, 0);
-                            $percent   = $bill > 0 ? min(100, round($paid / $bill * 100)) : 0;
                             $isPrivate = ! is_null($enrollment->private_package_id);
+                            $hasPackage = $enrollment->program_package_id || $enrollment->private_package_id;
+                            $isLunas   = $remaining <= 0 && ($bill > 0 || $hasPackage);
+                            $percent   = $bill > 0 ? min(100, round($paid / $bill * 100)) : ($isLunas ? 100 : 0);
                             $packageName = $enrollment->programPackage?->package_name
                                 ?? $enrollment->privatePackage?->package_name
                                 ?? '-';
 
-                            if ($bill > 0 && $remaining <= 0) {
+                            if ($isLunas) {
                                 [$statusLabel, $statusClass] = ['Lunas', 'badge-completed'];
                             } elseif ($paid > 0) {
                                 [$statusLabel, $statusClass] = ['Sebagian', 'badge-warm'];
@@ -217,7 +219,7 @@
 
                             <td class="money" style="text-align: center; vertical-align: middle;">
                                 {{ $rupiah($paid) }}
-                                <div class="pay-progress {{ $remaining > 0 ? 'is-partial' : '' }}">
+                                <div class="pay-progress {{ $isLunas ? '' : 'is-partial' }}">
                                     <span style="width: {{ $percent }}%;"></span>
                                 </div>
                             </td>
@@ -266,6 +268,7 @@
                         <th>Siswa</th>
                         <th>Pembayaran</th>
                         <th>Nominal / Metode</th>
+                        <th style="text-align:center;">Status</th>
                         <th width="120" style="text-align:center;">Aksi</th>
                     </tr>
                 </thead>
@@ -281,6 +284,12 @@
                             $paket = $p->enrollment?->programPackage?->package_name
                                 ?? $p->enrollment?->privatePackage?->package_name
                                 ?? '-';
+
+                            // Pembayaran paket: lunas kalau enrollment-nya sudah tanpa sisa (termasuk data lama).
+                            $rowLunas = ($p->payment_type === 'Package' && $p->enrollment)
+                                ? app(\App\Services\PaymentInstallmentService::class)->isFullyPaid($p->enrollment)
+                                : false;
+                            $rowLunas = $rowLunas || $p->status === 'Paid' || (float) $p->remaining_bill <= 0;
                         @endphp
                         <tr>
                             <td>
@@ -305,6 +314,14 @@
                             </td>
 
                             <td style="text-align: center; vertical-align: middle;">
+                                @if ($rowLunas)
+                                    <span class="badge badge-completed"><span class="badge-dot"></span> Lunas</span>
+                                @else
+                                    <span class="badge badge-warm"><span class="badge-dot"></span> Sisa {{ $rupiah($p->remaining_bill) }}</span>
+                                @endif
+                            </td>
+
+                            <td style="text-align: center; vertical-align: middle;">
                                 <div class="row-actions" style="display: flex; justify-content: center; align-items: center;">
                                     @if ($p->payment_proof_path)
                                         @php
@@ -325,7 +342,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" style="text-align:center;padding:50px;color:#888;">
+                            <td colspan="6" style="text-align:center;padding:50px;color:#888;">
                                 Belum ada transaksi pada periode ini.
                             </td>
                         </tr>
@@ -416,6 +433,7 @@
                             <th>Nominal</th>
                             <th>Metode</th>
                             <th>Invoice</th>
+                            <th>Status</th>
                             <th>Bukti</th>
                         </tr>
                     </thead>
@@ -514,7 +532,7 @@
         const overlay = document.getElementById('historyModalOverlay');
         const rows = document.getElementById('history_rows');
 
-        rows.innerHTML = '<tr><td colspan="6" class="history-empty">Memuat...</td></tr>';
+        rows.innerHTML = '<tr><td colspan="7" class="history-empty">Memuat...</td></tr>';
         overlay.classList.add('open');
 
         fetch(`/admin/pembayaran/${id}`, { headers: { 'Accept': 'application/json' } })
@@ -527,7 +545,7 @@
                 document.getElementById('history_remaining').textContent = rupiah(data.remaining);
 
                 if (!data.payments.length) {
-                    rows.innerHTML = '<tr><td colspan="6" class="history-empty">Belum ada pembayaran.</td></tr>';
+                    rows.innerHTML = '<tr><td colspan="7" class="history-empty">Belum ada pembayaran.</td></tr>';
                     return;
                 }
 
@@ -545,6 +563,9 @@
                         <td>${rupiah(p.amount_paid)}</td>
                         <td>${p.method ?? '-'}</td>
                         <td>${p.invoice_number ?? '-'}</td>
+                        <td>${((p.payment_type === 'Package' && data.is_paid) || p.status === 'Paid' || Number(p.remaining_bill) <= 0)
+                            ? '<span class="badge badge-completed">Lunas</span>'
+                            : '<span class="badge badge-warm">Sisa ' + rupiah(p.remaining_bill) + '</span>'}</td>
                         <td>${p.proof_url
                             ? `<a href="${p.proof_url}" target="_blank" rel="noopener">Lihat</a>`
                             : '-'}</td>
@@ -552,7 +573,7 @@
                 `).join('');
             })
             .catch(() => {
-                rows.innerHTML = '<tr><td colspan="6" class="history-empty">Gagal memuat riwayat.</td></tr>';
+                rows.innerHTML = '<tr><td colspan="7" class="history-empty">Gagal memuat riwayat.</td></tr>';
             });
     }
 

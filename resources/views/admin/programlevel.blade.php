@@ -24,6 +24,14 @@
         </div>
     </div>
 
+    @if ($errors->any())
+        <div class="alert-error">
+            Perubahan belum tersimpan:
+            @foreach ($errors->all() as $error)
+                <div>{{ $error }}</div>
+            @endforeach
+        </div>
+    @endif
     @if (session('success'))
         <div class="alert-success">{{ session('success') }}</div>
     @endif
@@ -386,7 +394,7 @@
                             <div class="form-field">
                                 <label>Jumlah Termin</label>
                                 <input type="number" name="installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
-                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
+                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin maksimal sama dengan durasi; kalau tidak habis dibagi, jarak antar termin dibulatkan ke bawah.</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
@@ -487,7 +495,7 @@
                             <div class="form-field">
                                 <label>Jumlah Termin</label>
                                 <input type="number" name="installment_count" id="edit_installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
-                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
+                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin maksimal sama dengan durasi; kalau tidak habis dibagi, jarak antar termin dibulatkan ke bawah.</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">

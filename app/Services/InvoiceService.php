@@ -141,8 +141,9 @@ class InvoiceService
             self::TEMPLATE_KEY
         )->firstOrFail();
 
+        // Pendaftaran dengan paket yang sama digabung dalam satu invoice
         [$values, $hasInstallment, $unpaid] =
-            $this->valuesFor($payment);
+            $this->combinedValuesFor($payment);
 
         $content = $this->render(
             $template->content,
@@ -212,18 +213,29 @@ class InvoiceService
      * Invoice tagihan sebelum ada pembayaran: calon siswa belum menjadi siswa dan belum punya enrollment,
      * jadi isinya dihitung dari draf konversi (pilihan program, skema bayar, diskon, jatuh tempo).
      */
-    public function generateForDraft(\App\Models\ConvertDraft $draft, \App\Models\CandidateStudent $candidate): string
+    public function generateForDraft(\App\Models\ConvertDraft $draft, \App\Models\CandidateStudent $candidate, ?int $studentId = null): string
     {
         abort_if(empty($draft->selection), 404, 'Program belum dipilih.');
 
         $template = PrintTemplate::where('key', self::TEMPLATE_KEY)->firstOrFail();
 
-        $content = $this->render(
-            $template->content,
-            $this->valuesForDraft($draft, $candidate),
-            true,
-            true
-        );
+        $values = $this->valuesForDraft($draft, $candidate);
+
+        // Tambah Program: gabungkan dengan program berjalan yang paketnya sama
+        if ($studentId) {
+            $column = ($draft->selection['package_type'] ?? 'program') === 'private'
+                ? 'private_package_id'
+                : 'program_package_id';
+
+            $parts = $this->partsFor($studentId, $column, $draft->selection[$column] ?? null);
+
+            if ($parts !== []) {
+                $parts[] = [$values, true, true];
+                [$values] = $this->mergeParts($parts);
+            }
+        }
+
+        $content = $this->render($template->content, $values, true, true);
 
         return $this->toPdf($content, true);
     }
@@ -497,6 +509,99 @@ class InvoiceService
     /* ==========================================================
      * INVOICE PAKET
      * ========================================================== */
+
+    /**
+     * Gabungan invoice siswa untuk pendaftaran aktif dengan paket yang sama (reguler / private dibedakan).
+     * Hanya tampilan: data pembayaran tiap pendaftaran tetap terpisah.
+     */
+    private function combinedValuesFor(Payment $payment): array
+    {
+        $own    = $payment->enrollment;
+        $column = $own->private_package_id ? 'private_package_id' : 'program_package_id';
+
+        $parts = in_array($own->status, ['Active', 'Waiting Class'], true)
+            ? $this->partsFor($own->student_id, $column, $own->{$column}, $payment)
+            : [];
+
+        return count($parts) < 2 ? $this->valuesFor($payment) : $this->mergeParts($parts);
+    }
+
+    /** Isi invoice tiap pendaftaran aktif siswa dengan paket yang sama (yang sudah ada pembayarannya). */
+    private function partsFor(int $studentId, string $column, $packageId, ?Payment $current = null): array
+    {
+        if (! $packageId) {
+            return [];
+        }
+
+        $group = \App\Models\ClassEnrollment::query()
+            ->where('student_id', $studentId)
+            ->where($column, $packageId)
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->orderBy('id')
+            ->get();
+
+        $parts = [];
+
+        foreach ($group as $enrollment) {
+            $last = $current && $enrollment->id === $current->enrollment_id
+                ? $current
+                : $enrollment->packagePayments()->latest('id')->first();
+
+            if (! $last) {
+                continue;
+            }
+
+            $last->loadMissing([
+                'enrollment.student.currentLevel.category',
+                'enrollment.class.schedules',
+                'enrollment.programPackage.program',
+                'enrollment.programPackage.level',
+                'enrollment.privatePackage',
+            ]);
+
+            $parts[] = $this->valuesFor($last);
+        }
+
+        return $parts;
+    }
+
+    /** Satukan beberapa isi invoice: angka dijumlah, rincian dikelompokkan per kelas. */
+    private function mergeParts(array $parts): array
+    {
+        $all    = collect($parts)->map(fn ($p) => $p[0]);
+        $values = $all->first(); // nomor invoice mengikuti pendaftaran paling awal
+
+        // Info "yang harus dibayar" diambil dari pendaftaran pertama yang belum lunas
+        if ($due = collect($parts)->first(fn ($p) => $p[2])) {
+            foreach (['tanggal_tagihan', 'tahap', 'status', 'jatuh_tempo_berikutnya', 'contoh_keterangan'] as $key) {
+                $values[$key] = $due[0][$key];
+            }
+        }
+
+        foreach (['total_tagihan', 'sudah_dibayar', 'jumlah_dibayar', 'sisa_setelah_ini', 'harga_paket', 'harga_per_bulan'] as $key) {
+            $values[$key] = $this->rupiah($all->sum(fn ($v) => (float) preg_replace('/\D/', '', $v[$key])));
+        }
+
+        $values['jumlah_pertemuan'] = (string) $all->sum(fn ($v) => (int) $v['jumlah_pertemuan']);
+
+        foreach (['kelas', 'jadwal', 'daftar_pertemuan', 'catatan', 'rincian_dibayar'] as $key) {
+            $values[$key] = $all->pluck($key)->filter()->unique()->implode('<br>');
+        }
+
+        foreach (['rincian_awal', 'rincian_diskon', 'rincian_tambahan'] as $key) {
+            $values[$key] = $all->pluck($key)->implode('');
+        }
+
+        // Rincian bayar diberi judul per kelas
+        $values['rincian_tagihan'] = $all->map(fn ($v) => '<tr><td colspan="5" style="border:1px solid #000;padding:3px 6px;font-weight:bold;">'
+            . $v['kelas'] . '</td></tr>' . $v['rincian_tagihan'])->implode('');
+
+        return [
+            $values,
+            collect($parts)->contains(fn ($p) => $p[1]),
+            collect($parts)->contains(fn ($p) => $p[2]),
+        ];
+    }
 
     private function valuesFor(Payment $payment): array
     {

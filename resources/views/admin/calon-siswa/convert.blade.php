@@ -620,16 +620,7 @@
 
                 {{-- ---------- 2. Jatuh tempo (Edit Formulir Pendaftaran) + terbitkan invoice ---------- --}}
                 <div class="card" style="margin-top: 16px;">
-                    <div class="form-section-title"><i class="fa-solid fa-pen-to-square"></i> 2. Jatuh Tempo (Edit Formulir Pendaftaran)</div>
-
-                    <p class="form-section-note" style="margin-top:0;">
-                        <i class="fa-solid fa-circle-info"></i>
-                        Isi tanggal jatuh tempo tiap pembayaran. Tanggal ini tercetak di invoice tagihan dan formulir pendaftaran.
-                        Nominal pendaftaran &amp; aktivitas tetap sesuai Pengaturan, nominal termin dibagi otomatis sesuai jumlah termin.
-                        @if ($hideZero && ! empty($registrationNote))
-                            <br>{{ $registrationNote }}
-                        @endif
-                    </p>
+                    <div class="form-section-title"><i class="fa-solid fa-pen-to-square"></i> 2. Jatuh Tempo</div>
 
                     <div class="form-grid">
                         @if (! $hideZero || (float) $registrationFee > 0)
@@ -706,21 +697,7 @@
                         </div>
                     @endfor
 
-                    <p class="form-section-note">
-                        <i class="fa-solid fa-circle-info"></i>
-                        @if ($deferInvoice)
-                            Klik <strong>Simpan Tagihan</strong> untuk menyimpan skema, diskon, catatan, dan jatuh tempo.
-                            Invoice terbit otomatis setelah DP dicatat di bagian 3 dan bisa diunduh di halaman berikutnya.
-                        @elseif ($invoiceIssued)
-                            Invoice tagihan <strong>{{ $plan->invoice_number }}</strong> sudah terbit
-                            ({{ $plan->invoice_issued_at->format('d/m/Y H:i') }}). Perubahan yang disimpan otomatis ikut tampil di invoice.
-                        @else
-                            Kalau data sudah fix, klik <strong>Terbitkan Invoice</strong> (semua jatuh tempo harus terisi).
-                            {{ $personLabel ?? 'Calon siswa' }} belum perlu membayar, admin boleh keluar dari halaman ini dan melanjutkannya nanti.
-                        @endif
-                    </p>
-
-                    <div class="form-footer" style="margin-top:12px;">
+                    <div class="form-footer">
                         <button type="submit" form="payment-form" formaction="{{ $planUrl }}" formnovalidate class="btn btn-secondary">
                             <i class="fa-solid fa-floppy-disk"></i> {{ $invoiceIssued ? 'Simpan Perubahan' : 'Simpan Tagihan' }}
                         </button>
@@ -757,17 +734,13 @@
 
                         <div class="form-section-title"><i class="fa-solid fa-money-bill-wave"></i> 3. Pembayaran DP</div>
 
-                        <p class="form-section-note" style="margin-top:0;">
+                        <div id="free-bill-note" class="form-section-note" style="display:none; margin-top:0;">
                             <i class="fa-solid fa-circle-info"></i>
-                            @if ($hideZero)
-                                Isi bagian ini setelah pembayaran diterima. Program {{ ! empty($additional) ? 'tambahan' : 'berikutnya' }} dibuat saat DP dicatat.
-                            @else
-                                Isi bagian ini setelah calon siswa membayar. Akun siswa baru dibuat saat DP dicatat.
-                            @endif
-                        </p>
+                            Total tagihan Rp 0 (program gratis): Program langsung tercatat <strong>Lunas</strong> saat disimpan.
+                        </div>
 
                         <div class="form-grid">
-                            <div class="form-field">
+                            <div class="form-field" id="dp-amount-field">
                                 <label>Nominal Dibayar *</label>
                                 <input type="number" name="amount_paid" id="amount_paid" step="0.01" required min="1"
                                        value="{{ old('amount_paid') }}">
@@ -777,7 +750,7 @@
                                 </span>
                             </div>
 
-                            <div class="form-field">
+                            <div class="form-field" id="dp-method-field">
                                 <label>Metode Pembayaran *</label>
                                 <select name="payment_method" required>
                                     <option value="">Pilih Metode</option>
@@ -795,17 +768,11 @@
                                        value="{{ old('payment_date', now()->toDateString()) }}">
                             </div>
 
-                            <div class="form-field full">
+                            <div class="form-field full" id="dp-proof-field">
                                 <label>Bukti Pembayaran * (JPG, PNG, atau PDF, maks 4 MB)</label>
                                 <input type="file" name="proof" accept=".jpg,.jpeg,.png,.pdf" required>
                             </div>
                         </div>
-
-                        <p class="form-section-note">
-                            <i class="fa-solid fa-circle-info"></i>
-                            Pembayaran pertama dicatat sebagai DP (minimal sebesar biaya pendaftaran). Sisanya dibayar setelah siswa aktif,
-                            sesuai skema Lunas (sekali bayar) atau Termin (jumlah termin mengikuti paket).
-                        </p>
                     </form>
                 </div>
 
@@ -2002,8 +1969,9 @@
 
         // Sama dengan PaymentInstallmentService: minimal DP = biaya pendaftaran (kalau tidak ada: biaya aktivitas)
         function minimumDown(totalBill) {
+            if (totalBill <= 0.005) return 0; // program gratis: tidak ada DP
             const min = regFee > 0 ? regFee : actFee;
-            return Math.min(Math.max(min, 1), Math.max(totalBill, 1));
+            return Math.min(Math.max(min, 1), totalBill);
         }
 
         // Sebar uang masuk: pendaftaran, aktivitas, Home Visit, lalu biaya les (sama dengan PaymentInstallmentService::allocate)
@@ -2020,8 +1988,39 @@
             return { toReg, toAct, toHv, hvDue, toLes, actUnpaid: actDue - toAct, lesRemaining: Math.max(lesNet - toLes, 0) };
         }
 
+        // Total tagihan Rp 0: sembunyikan nominal, metode, dan bukti (tidak wajib), program langsung Lunas
+        function applyFreeMode(free) {
+            if (isSettlement) return;
+
+            ['dp-amount-field', 'dp-method-field', 'dp-proof-field', 'dp-rule-note'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.style.display = free ? 'none' : '';
+            });
+
+            const note = document.getElementById('free-bill-note');
+            if (note) note.style.display = free ? '' : 'none';
+
+            const method = document.querySelector('#payment-form [name="payment_method"]');
+            const proof  = document.querySelector('#payment-form [name="proof"]');
+
+            amountInput.required = ! free;
+            if (method) method.required = ! free;
+            if (proof)  proof.required  = ! free;
+
+            if (free) {
+                amountInput.value = 0;
+            } else if (parseFloat(amountInput.value) === 0) {
+                amountInput.value = '';
+            }
+        }
+
         function renderPlan() {
             if (! planBox) return;
+
+            if (! isSettlement && total <= 0.005) {
+                planBox.innerHTML = 'Total tagihan Rp 0: tidak ada pembayaran, program langsung <strong>lunas</strong>.';
+                return;
+            }
 
             const amount = parseFloat(amountInput.value) || 0;
 
@@ -2102,6 +2101,8 @@
             if (minLabel) minLabel.textContent = rupiah(minDp);
 
             if (! amountInput.readOnly) amountInput.min = minDp;
+
+            applyFreeMode(total <= 0.005);
 
             // Card "Edit Formulir": jumlah termin & tanggal Termin 2 dst. hanya untuk skema Termin, sebanyak jumlah termin
             const showTermin = isTermin();
