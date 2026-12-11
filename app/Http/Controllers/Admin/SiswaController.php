@@ -411,7 +411,7 @@ class SiswaController extends Controller
     {
         abort_unless((int) $pointLog->student_id === (int) $siswa->id, 404);
 
-        $tanggal = $pointLog->session_date->format('d/m/Y');
+        $tanggal = $pointLog->session_date?->format('d/m/Y') ?? 'manual';
         $jenis   = ucfirst($pointLog->type);
         $pts     = (int) $pointLog->points;
 
@@ -429,7 +429,7 @@ class SiswaController extends Controller
                 'point_log_id' => $pointLog->id,
                 'type'         => $pointLog->type,
                 'points'       => $pts,
-                'session_date' => $pointLog->session_date->toDateString(),
+                'session_date' => $pointLog->session_date?->toDateString(),
                 'input_by'     => $pointLog->input_by,
                 'input_role'   => $pointLog->input_role,
                 'deleted_by'   => auth()->id(),
@@ -439,7 +439,7 @@ class SiswaController extends Controller
         });
 
         return redirect()->route('admin.siswa.detail', $siswa)
-            ->with('success', "Poin {$jenis} tanggal {$tanggal} dihapus. Total poin {$siswa->name} dikurangi {$pts}.");
+            ->with('success', "Poin {$jenis} tanggal {$tanggal} dihapus. Total poin {$siswa->name} disesuaikan {$pts}.");
     }
 
     /** Halaman penuh Detail & Edit siswa (menggantikan modal di daftar siswa). */

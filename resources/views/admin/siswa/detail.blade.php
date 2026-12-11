@@ -105,7 +105,7 @@
                     <div class="sd-info">{{ $siswa->points ?? 0 }}</div>
                     <small>
                         <i class="fa-solid fa-circle-info"></i>
-                        Bertambah otomatis dari form "Beri Poin" di bawah atau dari jurnal guru.
+                        Bertambah otomatis dari form "Beri Poin" di bawah atau dari jurnal guru, atau menu Poin Siswa.
                     </small>
                 </div>
 
@@ -173,46 +173,48 @@
 
             <div class="form-section-title" style="margin-top:8px;">Riwayat Poin</div>
             <div class="sd-scroll">
-                <table class="table-mini">
-                    <thead>
-                        <tr>
-                            <th>Tanggal Sesi</th>
-                            <th style="text-align: center; vertical-align: middle;">Jenis</th>
-                            <th style="text-align: center; vertical-align: middle;">Poin</th>
-                            <th style="text-align: center; vertical-align: middle;">Sebelum → Sesudah</th>
-                            <th>Diinput Oleh</th>
-                            <th style="text-align: center; vertical-align: middle;">Waktu Input</th>
-                            <th style="text-align: center; vertical-align: middle;">Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse ($pointLogs as $log)
-                            <tr>
-                                <td>{{ $log->session_date->format('d M Y') }}</td>
-                                <td style="text-align: center; vertical-align: middle;">{{ $log->type === 'kuning' ? '🟡 Kuning' : '🔴 Merah' }}</td>
-                                <td style="text-align: center; vertical-align: middle;">+{{ $log->points }}</td>
-                                <td style="text-align: center; vertical-align: middle;">{{ $log->points_before }} → {{ $log->points_after }}</td>
-                                <td>{{ $log->inputter_label }}</td>
-                                <td style="text-align: center; vertical-align: middle;">{{ $log->created_at->format('d/m/Y H:i') }}</td>
-                                <td style="text-align: center; vertical-align: middle;">
-                                    <form method="POST" action="{{ route('admin.siswa.point.destroy', [$siswa, $log]) }}"
-                                          onsubmit="return confirm('Hapus poin {{ ucfirst($log->type) }} tanggal {{ $log->session_date->format('d/m/Y') }}? Total poin siswa akan dikurangi {{ $log->points }}.')"
-                                          style="display:inline;">
-                                        @csrf
-                                        @method('DELETE')
-                                        <button type="submit" class="sd-icon-btn" title="Hapus poin (salah input)" aria-label="Hapus poin">
-                                            <i class="fa-regular fa-trash-can"></i>
-                                        </button>
-                                    </form>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="7" style="text-align: center; vertical-align: middle;">Belum ada riwayat poin.</td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
+               <table class="table-mini">
+    <thead>
+        <tr>
+            <th>Tanggal Sesi</th>
+            <th style="text-align: center; vertical-align: middle;">Jenis</th>
+            <th style="text-align: center; vertical-align: middle;">Poin</th>
+            <th style="text-align: center; vertical-align: middle;">Sebelum → Sesudah</th>
+            <th>Keterangan</th>
+            <th>Diinput Oleh</th>
+            <th style="text-align: center; vertical-align: middle;">Waktu Input</th>
+            <th style="text-align: center; vertical-align: middle;">Aksi</th>
+        </tr>
+    </thead>
+    <tbody>
+        @forelse ($pointLogs as $log)
+            <tr>
+                <td>{{ $log->session_date?->format('d M Y') ?? '-' }}</td>
+                <td style="text-align: center; vertical-align: middle;">{{ $log->type_label }}</td>
+                <td style="text-align: center; vertical-align: middle;">{{ $log->signed_points }}</td>
+                <td style="text-align: center; vertical-align: middle;">{{ $log->points_before }} → {{ $log->points_after }}</td>
+                <td>{{ $log->note ?? '-' }}</td>
+                <td>{{ $log->inputter_label }}</td>
+                <td style="text-align: center; vertical-align: middle;">{{ $log->created_at->format('d/m/Y H:i') }}</td>
+                <td style="text-align: center; vertical-align: middle;">
+                    <form method="POST" action="{{ route('admin.siswa.point.destroy', [$siswa, $log]) }}"
+                          onsubmit="return confirm('Hapus entri poin {{ $log->type_label }}{{ $log->session_date ? ' tanggal ' . $log->session_date->format('d/m/Y') : '' }}? Total poin siswa akan disesuaikan ({{ $log->signed_points }} dibatalkan).')"
+                          style="display:inline;">
+                        @csrf
+                        @method('DELETE')
+                        <button type="submit" class="sd-icon-btn" title="Hapus poin (salah input)" aria-label="Hapus poin">
+                            <i class="fa-regular fa-trash-can"></i>
+                        </button>
+                    </form>
+                </td>
+            </tr>
+        @empty
+            <tr>
+                <td colspan="8" style="text-align: center; vertical-align: middle;">Belum ada riwayat poin.</td>
+            </tr>
+        @endforelse
+    </tbody>
+</table>
             </div>
 
             <div style="margin-top:12px;">{{ $pointLogs->links() }}</div>
@@ -225,7 +227,6 @@
     <div class="sd-card">
         <div class="form-section" style="margin-bottom:0;">
             <div class="form-section-title"><i class="fa-solid fa-graduation-cap"></i> Kelas yang Diikuti</div>
-
             <div class="sd-scroll">
                 <table class="table-mini">
                     <thead>
