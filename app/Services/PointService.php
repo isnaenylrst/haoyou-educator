@@ -134,4 +134,38 @@ class PointService
             return ['awarded' => $awarded, 'skipped' => $skipped];
         });
     }
+
+    /**
+     * Penyesuaian poin manual oleh admin (tambah/kurangi). Tidak terkena batas harian
+     * (1 Kuning + 1 Merah) dan tidak memakai tanggal sesi.
+     */
+    public function adjust(Student $student, int $delta, string $note, int $userId): PointLog
+    {
+        return DB::transaction(function () use ($student, $delta, $note, $userId) {
+            $s = Student::whereKey($student->id)->lockForUpdate()->firstOrFail();
+
+            $before = (int) $s->points;
+            $after  = $before + $delta;
+
+            if ($after < 0) {
+                throw new \DomainException(
+                    "Poin {$s->name} tidak cukup (saat ini {$before}, dikurangi " . abs($delta) . ').'
+                );
+            }
+
+            $s->update(['points' => $after]);
+
+            return PointLog::create([
+                'student_id'    => $s->id,
+                'session_date'  => null,
+                'type'          => 'manual',
+                'points'        => $delta,
+                'points_before' => $before,
+                'points_after'  => $after,
+                'input_by'      => $userId,
+                'input_role'    => 'admin',
+                'note'          => $note,
+            ]);
+        });
+    }
 }

@@ -103,6 +103,11 @@
                     <i class="fa-solid fa-graduation-cap nav-icon" title="Siswa"></i>
                     <span class="label">Siswa</span>
                 </a>
+                
+                <a href="{{ route('admin.poin.index') }}" class="nav-item {{ request()->routeIs('admin.poin.*') ? 'active' : '' }}">
+                <i class="fa-solid fa-star nav-icon" title="Poin Siswa"></i>
+                <span class="label">Poin Siswa</span>
+                </a>
 
                 <a href="{{ route('admin.kelas') }}" class="nav-item {{ request()->routeIs('admin.kelas') ? 'active' : '' }}">
                     <i class="fa-solid fa-users nav-icon" title="Kelas"></i>

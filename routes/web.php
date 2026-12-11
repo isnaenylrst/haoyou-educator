@@ -69,6 +69,7 @@ use App\Http\Controllers\Admin\TrainingMaterialController as AdminTrainingMateri
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\FollowUpTemplateController;
 use App\Http\Controllers\Admin\FollowUpStatusController;
+use App\Http\Controllers\Admin\PoinSiswaController;
 
 // ===== GURU =====
 use App\Http\Controllers\Guru\NotifikasiController as GuruNotifikasiController;
@@ -1122,6 +1123,15 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('enrollments.assign-class');
         Route::post('/siswa/{siswa}/follow-up', [SiswaController::class, 'storeFollowUp'])
             ->name('siswa.followup');
+    });
+
+    // POIN SISWA (input manual & impor Excel)
+    Route::prefix('poin-siswa')->name('poin.')->group(function () {
+    Route::get('/', [PoinSiswaController::class, 'index'])->name('index');
+    Route::post('/', [PoinSiswaController::class, 'store'])->name('store');
+    Route::post('/impor', [PoinSiswaController::class, 'import'])->name('import');
+    Route::get('/template', [PoinSiswaController::class, 'template'])->name('template');
+    Route::delete('/{pointLog}', [PoinSiswaController::class, 'destroy'])->name('destroy');
     });
 
    // =========================================================
