@@ -382,7 +382,9 @@
     .hy-c4{ animation-delay:-3s; } .hy-c5{ animation-delay:-1.5s; animation-duration:4.5s; }
     @keyframes hyFl{ 50%{ transform:translateY(-8px); } }
   }
-  
+  /* teks tebal (**...**) dari editor admin */
+  .hy-ev b, .hy-band b, .hy-closing b{ font-weight:800; }
+  .hy-ev-intro b{ background:var(--deep); color:var(--yellow); font-weight:800; padding:2px 10px; border-radius:8px; -webkit-box-decoration-break:clone; box-decoration-break:clone; }
 </style>
 @endpush
  
@@ -422,126 +424,105 @@
   </div>
 </header>
  
+@php
+    $c  = $c ?? \App\Support\Landing\LandingPage::all();
+    $m  = fn ($p) => ($p && file_exists(public_path($p))) ? asset($p) : null;   // null bila file tidak ada
+    $rich = fn ($t) => \App\Support\Landing\LandingPage::rich($t);
+
+    $h = $c['hero']; $pg = $c['program']; $kl = $c['kelas']; $sv = $c['layanan'];
+    $rw = $c['reward']; $ev = $c['event']; $ts = $c['testimoni']; $bi = $c['biaya']; $kt = $c['kontak'];
+
+    $judulHero = e($h['title']);
+    if (($h['highlight'] ?? '') !== '' && str_contains($h['title'], $h['highlight'])) {
+        $judulHero = str_replace(e($h['highlight']), '<mark>' . e($h['highlight']) . '</mark>', $judulHero);
+    }
+    $chipPos = ['hy-c1', 'hy-c4', 'hy-c5', 'hy-c2', 'hy-c3'];
+@endphp
+
 {{-- ===================== HERO ABOUT ===================== --}}
 <div class="hy-herobg" id="top">
 <div class="hy-wrap">
   <section class="hy-hero" id="about">
     <div>
-      <span class="hy-tag">🎮 Game Based Learning · Chinese Course</span>
-      <h1>Sudah les Mandarin lama, tapi masih <mark>nggak berani</mark> ngomong Mandarin?</h1>
-      <p class="hy-lead">Kami memperluas wawasan melalui pembelajaran bahasa Mandarin yang menyenangkan, diperkaya dengan permainan interaktif, pertukaran budaya, dan pengalaman edukatif yang membuat murid lebih aktif berbicara bahasa Mandarin.</p>
-      <p class="hy-quote">Belajar Mandarin itu bukan soal hafalan, tapi kebiasaan.</p>
+      <span class="hy-tag">{{ $h['tag'] }}</span>
+      <h1>{!! $judulHero !!}</h1>
+      <p class="hy-lead">{{ $h['lead'] }}</p>
+      <p class="hy-quote">{{ $h['quote'] }}</p>
       <div class="hy-cta">
-        <button type="button" class="hy-btn fill" data-trial>Daftar Trial Gratis</button>
-        <a href="{{ route('konsultasi.gratis') }}" class="hy-btn line">Konsultasi Gratis</a>
+        <button type="button" class="hy-btn fill" data-trial>{{ $h['btn_trial'] }}</button>
+        <a href="{{ route('konsultasi.gratis') }}" class="hy-btn line">{{ $h['btn_konsul'] }}</a>
       </div>
     </div>
     <div class="hy-pics">
-      <video autoplay muted loop playsinline preload="metadata" poster="{{ asset('assets/img/landing.jpeg') }}" aria-label="Video siswa belajar Mandarin">
-      <source src="{{ asset('assets/vidio/haoyou.mp4') }}" type="video/mp4">
-    </video>
-      <div class="hy-chip hy-c1"><em>你好!</em>Berani ngomong</div>
-      <div class="hy-chip hy-c4">🗣️ Langsung praktek ngomong</div>
-      <div class="hy-chip hy-c5">🀄 Full Mandarin di kelas</div>
-      <div class="hy-chip hy-c2">⭐ Belajar sambil main</div>
-      <div class="hy-chip hy-c3">🎓 1k++ siswa sudah bergabung</div>
+      @if ($m($h['photo']))<img src="{{ $m($h['photo']) }}" alt="Foto siswa belajar Mandarin">@endif
+      @foreach (array_slice($h['chips'], 0, 5) as $i => $chip)
+        <div class="hy-chip {{ $chipPos[$i] }}">
+          @if (preg_match('/\p{Han}/u', $chip['icon'] ?? ''))<em>{{ $chip['icon'] }}</em>@else{{ $chip['icon'] }}&nbsp;@endif{{ $chip['text'] }}
+        </div>
+      @endforeach
     </div>
   </section>
 </div>
 </div>
- 
+
 {{-- Strip ringkasan --}}
 <section class="hy-strip"><div class="hy-wrap">
-  <div class="hy-it"><span class="hy-ico">🎲</span><span><b>Permainan interaktif</b><p>Belajar lewat game, bukan sekadar menghafal.</p></span></div>
-  <div class="hy-it"><span class="hy-ico">🏮</span><span><b>Pertukaran budaya</b><p>Mengenal budaya Tiongkok langsung dalam kelas.</p></span></div>
-  <div class="hy-it"><span class="hy-ico">💬</span><span><b>Aktif berbicara</b><p>Murid terbiasa ngomong Mandarin setiap hari.</p></span></div>
-  <div class="hy-it"><span class="hy-ico">🏫</span><span><b>Kelas belajar</b><p>Tersedia kelas offline dan online, pilih sesuai kebutuhanmu.</p></span></div>
+  @foreach ($h['strip'] as $s)
+    <div class="hy-it"><span class="hy-ico">{{ $s['icon'] }}</span><span><b>{{ $s['title'] }}</b><p>{{ $s['text'] }}</p></span></div>
+  @endforeach
 </div></section>
- 
+
 {{-- ===================== PROGRAM KURSUS ===================== --}}
 <section class="hy-s hy-light" id="program">
   <div class="hy-wrap">
     <div class="hy-head">
-      <span class="hy-pill">Kurikulum</span>
-      <h2>Program Kursus</h2>
-      <p>Metode belajar yang dirancang supaya anak berani &amp; terbiasa berbicara Mandarin.</p>
+      <span class="hy-pill">{{ $pg['pill'] }}</span>
+      <h2>{{ $pg['title'] }}</h2>
+      <p>{{ $pg['subtitle'] }}</p>
     </div>
- 
-    @php
-      $metodeBelajar = [
-        'Kelas kecil (maks. 6 murid).',
-        'Guru & murid pakai Bahasa Mandarin di dalam kelas (interaktif di dalam kelas).',
-        'Fokus listening, speaking, writing, reading & kebiasaan sehari-hari.',
-        'Reward system yang memotivasi anak aktif berbicara Mandarin.',
-        'Program seru penerapan Bahasa Mandarin.',
-      ];
-       $masalah = [
-        'Anak ngerti, tapi nggak berani ngomong Mandarin.',
-        'Sudah ikut les Mandarin, tapi cepat lupa.',
-        'Belajar Mandarin terasa susah dan membosankan.',
-        'Tidak ada kebiasaan ngomong Mandarin di rumah.',
-        'Bingung mau mulai belajar Mandarin darimana.',
-      ];
-       $pilihanKelas = [
-        'daily'    => 'Daily Activity Class',
-        'hsk'      => 'HSK Preparation',
-        'business' => 'Business Class',
-        'travel'   => 'Traveling Class',
-        'private'  => 'Private Class',
-        'native'   => 'Native Speaker Program',
-      ];
-      $kelompokUmur = [
-        ['nama' => 'Maochong', 'usia' => '3–6 Tahun',   'foto' => 'maochong.jpeg'],
-        ['nama' => 'Jianer',   'usia' => '7–9 Tahun',   'foto' => 'jianer.jpeg'],
-        ['nama' => 'Hudie',    'usia' => '10–15 Tahun', 'foto' => 'hudie.jpeg'],
-        ['nama' => 'Feixiang', 'usia' => '15++ Tahun',  'foto' => 'feixiang.jpeg'],
-      ];
-    @endphp
- 
+
     <div class="hy-ps">
-      {{-- KIRI: Masalah --}}
       <div class="hy-ps-col hy-ps-q">
-        <span class="hy-pill" style="background:var(--yellow);">Masalah yang sering terjadi</span>
-        <h3>Apakah Anda mengalami masalah seperti ini?</h3>
+        <span class="hy-pill" style="background:var(--yellow);">{{ $pg['masalah_pill'] }}</span>
+        <h3>{{ $pg['masalah_title'] }}</h3>
         <ul class="hy-ps-list">
-          @foreach ($masalah as $m)
-            <li><span>❓</span>{{ $m }}</li>
+          @foreach ($pg['masalah'] as $mm)
+            <li><span>❓</span>{{ $mm }}</li>
           @endforeach
         </ul>
-        <p class="hy-ps-quote">“Masalahnya bukan di anaknya, tapi di metode belajarnya.”</p>
+        <p class="hy-ps-quote">{{ $pg['masalah_quote'] }}</p>
       </div>
 
-      {{-- KANAN: Kelas Haoyou (5 poin lama) --}}
       <div class="hy-ps-col hy-ps-a">
-        <span class="hy-pill" style="background:var(--yellow);">Solusinya</span>
-        <h3>Kelas Haoyou:</h3>
+        <span class="hy-pill" style="background:var(--yellow);">{{ $pg['solusi_pill'] }}</span>
+        <h3>{{ $pg['solusi_title'] }}</h3>
         <div class="hy-ps-steps">
-          @foreach ($metodeBelajar as $i => $poin)
+          @foreach ($pg['solusi'] as $i => $poin)
             <div><b>{{ $i + 1 }}</b><p>{{ $poin }}</p></div>
           @endforeach
         </div>
       </div>
     </div>
- 
-   <div class="hy-kelas">
-      <span class="hy-pill">Pilih sesuai kebutuhan</span>
-      <h3>Pilihan Kelas</h3>
+
+    <div class="hy-kelas">
+      <span class="hy-pill">{{ $kl['pill'] }}</span>
+      <h3>{{ $kl['title'] }}</h3>
       <div class="hy-chips">
-        @foreach ($pilihanKelas as $key => $kelas)
-          <button type="button" data-kelas="{{ $key }}">{{ $kelas }}</button>
+        @foreach ($kl['classes'] as $ki => $kelas)
+          <button type="button" data-kelas="{{ $ki }}">{{ $kelas['label'] }}</button>
         @endforeach
       </div>
-      <p class="hy-kelas-hint">👆 Klik salah satu kelas untuk melihat penjelasannya</p>
+      <p class="hy-kelas-hint">{{ $kl['hint'] }}</p>
     </div>
 
     <div class="hy-head" style="margin-top:72px;">
-      <span class="hy-pill">Sesuai usia</span>
-      <h2>Pilihan Kelompok Umur</h2>
+      <span class="hy-pill">{{ $pg['umur_pill'] }}</span>
+      <h2>{{ $pg['umur_title'] }}</h2>
     </div>
     <div class="hy-umur">
-      @foreach ($kelompokUmur as $k)
+      @foreach ($pg['umur'] as $k)
         <div class="hy-umur-card">
-          <div class="ph"><img src="{{ asset('assets/img/' . $k['foto']) }}" alt="{{ $k['nama'] }}" loading="lazy"></div>
+          <div class="ph">@if ($m($k['foto']))<img src="{{ $m($k['foto']) }}" alt="{{ $k['nama'] }}" loading="lazy">@endif</div>
           <h3>{{ $k['nama'] }}</h3>
           <p>({{ $k['usia'] }})</p>
         </div>
@@ -549,127 +530,98 @@
     </div>
   </div>
 </section>
- 
+
 {{-- ===================== LAYANAN KAMI ===================== --}}
 <section class="hy-s" id="ourservice">
   <div class="hy-wrap">
     <div class="hy-head">
-      <span class="hy-pill">Layanan profesional</span>
-      <h2 class="hy-white">Layanan Kami</h2>
-      <p>Haoyou juga menyediakan layanan profesional untuk kebutuhan personal maupun korporasi:</p>
+      <span class="hy-pill">{{ $sv['pill'] }}</span>
+      <h2 class="hy-white">{{ $sv['title'] }}</h2>
+      <p>{{ $sv['subtitle'] }}</p>
     </div>
-
-    <div class="hy-svc-wrap">
     <div class="hy-svc">
-      <div><span>🗺️</span>Mandarin Travel Assistance</div>
-      <div><span>🧑‍💼</span>Professional Tour Guide (Mandarin – Indonesia – English)</div>
-      <div><span>📝</span>Certified Translator (Dokumen Resmi &amp; Bisnis)</div>
-      <div><span>💬</span>Professional Interpreter (Meeting, Event, Negotiation)</div>
-      <div><span>📄</span>Mandarin Book Typing &amp; Academic Formatting</div>
+      @foreach ($sv['items'] as $it)
+        <div><span>{{ $it['icon'] }}</span>{{ $it['text'] }}</div>
+      @endforeach
     </div>
-
-     <video class="hy-svc-vid" controls playsinline preload="metadata">
-    <source src="{{ asset('assets/vidio/layanan-kami.mp4') }}" type="video/mp4">
-    Browser kamu tidak mendukung video.
-  </video>
   </div>
 </section>
- 
+
 {{-- ===================== REWARD SYSTEM ===================== --}}
 <section class="hy-s hy-light" id="reward">
   <div class="hy-wrap">
     <div class="hy-head">
-      <span class="hy-pill">Motivasi belajar</span>
-      <h2>Reward System</h2>
-      <p>Semakin aktif belajar &amp; berbicara Mandarin, semakin banyak reward yang bisa ditukar.</p>
+      <span class="hy-pill">{{ $rw['pill'] }}</span>
+      <h2>{{ $rw['title'] }}</h2>
+      <p>{{ $rw['subtitle'] }}</p>
     </div>
     <div class="hy-flow">
       <div><span>📖</span>Belajar</div><i>→</i>
       <div><span>⭐</span>Poin</div><i>→</i>
       <div><span>🎁</span>Hadiah</div>
     </div>
- 
-    @php
-      $katalogHadiah = [
-        ['nama' => 'Samsung Smart TV 32 Inch', 'gambar' => 'samsung.jpg'],
-        ['nama' => 'Nintendo Switch OLED v2',  'gambar' => 'nintendo.jpg'],
-        ['nama' => 'PlayStation 5 Original',   'gambar' => 'ps5.jpg'],
-        ['nama' => 'Sepeda Listrik',           'gambar' => 'sepedah.jpg'],
-        ['nama' => 'Mobil Listrik Anak',       'gambar' => 'mobil.jpg'],
-      ];
-    @endphp
     <div class="hy-rw">
-      @foreach ($katalogHadiah as $hadiah)
+      @foreach ($rw['items'] as $hadiah)
         <figure>
-          <img src="{{ asset('assets/img/' . $hadiah['gambar']) }}" alt="{{ $hadiah['nama'] }}" loading="lazy">
+          @if ($m($hadiah['gambar']))<img src="{{ $m($hadiah['gambar']) }}" alt="{{ $hadiah['nama'] }}" loading="lazy">@endif
           <figcaption>{{ $hadiah['nama'] }}</figcaption>
         </figure>
       @endforeach
     </div>
   </div>
 </section>
- 
+
 {{-- ===================== EVENT ===================== --}}
 <section class="hy-s hy-lavs" id="event">
   <div class="hy-wrap">
     <div class="hy-head">
-      <span class="hy-pill">Belajar lewat pengalaman</span>
-      <h2>Event</h2>
+      <span class="hy-pill">{{ $ev['pill'] }}</span>
+      <h2>{{ $ev['title'] }}</h2>
     </div>
 
     <div class="hy-ev">
       <div class="hy-ev-text">
-        <div class="hy-ev-intro">
-          <p>Di Haoyou, kami percaya bahwa bahasa Mandarin tidak hanya dipelajari dari buku, tetapi juga melalui <span class="hy-hl">pengalaman nyata</span>. Karena itu, kami secara rutin mengadakan berbagai <span class="hy-hl">event edukasi interaktif</span> yang membantu siswa belajar Mandarin melalui aktivitas kehidupan sehari-hari.</p>
+        <div class="hy-ev-intro"><p>{{ $rich($ev['intro']) }}</p></div>
+        <h3>{{ $ev['label'] }}</h3>
+        <p>{{ $rich($ev['text']) }}</p>
+      </div>
+
+      @if ($m($ev['video']))
+        <div class="hy-video-wrap">
+          <video class="hy-vid" controls playsinline preload="metadata" @if ($m($ev['poster'])) poster="{{ $m($ev['poster']) }}" @endif>
+            <source src="{{ $m($ev['video']) }}">
+            Browser kamu tidak mendukung video.
+          </video>
         </div>
-
-        <h3>✔ Event edukasi interaktif</h3>
-
-        <p>Dalam event ini, siswa akan menggunakan <strong>bahasa Mandarin secara langsung</strong> sambil melakukan kegiatan seru, seperti membuat parfum, membuat pizza, membuat steak sandwich, dll. Melalui aktivitas ini, siswa belajar kosakata baru, memahami instruksi dalam bahasa Mandarin, serta berlatih berbicara secara <strong>natural dalam situasi nyata.</strong></p>
-      </div>
-
-      <div class="hy-video-wrap">
-        <video class="hy-vid" controls playsinline preload="metadata" poster="{{ asset('assets/img/event.jpeg') }}">
-          <source src="{{ asset('assets/vidio/recap-event.mp4') }}" type="video/mp4">
-          Browser kamu tidak mendukung video.
-        </video>
-      </div>
+      @endif
     </div>
 
-    <div class="hy-band">
-      <p>Selama kegiatan berlangsung, peserta akan mengikuti instruksi, berinteraksi, dan melakukan berbagai aktivitas menggunakan bahasa Mandarin yang dipandu oleh pengajar Haoyou. Pendekatan ini membantu siswa memahami <strong>penggunaan bahasa dalam konteks nyata</strong>, meningkatkan <strong>kepercayaan diri</strong> dalam berbicara, serta membuat proses pembelajaran menjadi lebih <strong>menyenangkan dan bermakna.</strong></p>
-    </div>
+    <div class="hy-band"><p>{{ $rich($ev['band']) }}</p></div>
 
     <div class="hy-closing">
-      <p>Melalui program ini, Haoyou berkomitmen menghadirkan pengalaman belajar bahasa Mandarin yang tidak hanya <strong>efektif secara akademis</strong>, tetapi juga relevan dengan kehidupan sehari-hari.</p>
-      <p>Dengan metode ini, proses belajar menjadi lebih menyenangkan, lebih mudah dipahami, dan lebih membekas, karena siswa tidak hanya menghafal, tetapi juga <strong>mengalami langsung</strong> penggunaan bahasa Mandarin dalam kehidupan sehari-hari.</p>
+      @foreach ($ev['closing'] as $line)<p>{{ $rich($line) }}</p>@endforeach
     </div>
   </div>
 </section>
- 
+
 {{-- ===================== TESTIMONI (CAROUSEL) ===================== --}}
 <section class="hy-s" id="testimoni">
   <div class="hy-wrap">
     <div class="hy-head">
-      <span class="hy-pill">Bukti nyata</span>
-      <h2 class="hy-white">Kata Mereka Setelah Belajar Disini</h2>
+      <span class="hy-pill">{{ $ts['pill'] }}</span>
+      <h2 class="hy-white">{{ $ts['title'] }}</h2>
       <div class="hy-stars">★★★★★</div>
-      <p>Kepuasan siswa dan orang tua menjadi motivasi kami untuk terus memberikan pengalaman belajar Mandarin yang menyenangkan dan berkualitas.</p>
+      <p>{{ $ts['subtitle'] }}</p>
     </div>
- 
-     @php
-      $fotoTestimoni = [
-        'testimoni1.jpeg', 'testimoni2.jpeg', 'testimoni3.jpeg', 'testimoni4.jpeg',
-        'testimoni5.jpeg', 'testimoni6.jpeg', 'testimoni7.jpeg', 'testimoni8.jpeg', 'testimoni9.jpeg',
-        'testimoni10.png'
-      ];
-    @endphp
+
     <div class="hy-car" id="hyCar">
       <div class="hy-stage" id="hyStage">
-        @foreach ($fotoTestimoni as $i => $file)
-          <div class="hy-slide">
-            <img src="{{ asset('assets/img/' . $file) }}" alt="Testimoni {{ $i + 1 }}" loading="lazy" draggable="false">
-          </div>
+        @foreach ($ts['photos'] as $i => $ft)
+          @if ($m($ft['img']))
+            <div class="hy-slide">
+              <img src="{{ $m($ft['img']) }}" alt="Testimoni {{ $i + 1 }}" loading="lazy" draggable="false">
+            </div>
+          @endif
         @endforeach
       </div>
       <div class="hy-nav2">
@@ -681,224 +633,54 @@
     <p class="hy-swipe">← geser untuk melihat lainnya →</p>
   </div>
 </section>
- 
-{{-- ===================== BIAYA KURSUS (isi sama seperti "Tentang Kami") ===================== --}}
+
+{{-- ===================== BIAYA KURSUS ===================== --}}
 <section class="hy-s hy-about" id="tentang" style="padding-top:40px;">
   <div class="hy-wrap">
     <div class="hy-head" style="margin-bottom:0;">
-      <span class="hy-pill">Biaya Kursus</span>
-      <h2 class="hy-white">Haoyou Educator</h2>
-      <p>Mandarin Learning Center di Malang, mengajak murid belajar Mandarin lewat Game Based Learning, event nyata, dan sistem reward yang memotivasi.</p>
+      <span class="hy-pill">{{ $bi['pill'] }}</span>
+      <h2 class="hy-white">{{ $bi['title'] }}</h2>
+      <p>{{ $bi['subtitle'] }}</p>
     </div>
     <div class="hy-price">
-      <small>Harga mulai dari</small>
-      <div class="n">Rp550rb</div>
-      <small>/ bulan</small><br>
-      <a href="{{ route('pendaftaran.create') }}" class="hy-btn">Daftar Sekarang</a>
+      <small>{{ $bi['price_label'] }}</small>
+      <div class="n">{{ $bi['price'] }}</div>
+      <small>{{ $bi['price_unit'] }}</small><br>
+      <a href="{{ route('pendaftaran.create') }}" class="hy-btn">{{ $bi['btn'] }}</a>
     </div>
   </div>
 </section>
- 
+
 {{-- ===================== FOOTER ===================== --}}
-@php $waNomor = $whatsappAdmin ?? '62895352684913'; @endphp
+@php
+  $waNomor = preg_replace('/\D+/', '', $kt['whatsapp']) ?: ($whatsappAdmin ?? '');
+  $igUser  = ltrim($kt['instagram'], '@');
+  $ttUser  = ltrim($kt['tiktok'], '@');
+@endphp
 <footer class="hy-footer" id="kontak">
   <div class="hy-wrap">
     <h3>Hubungi Kami</h3>
     <div class="hy-ct">
       <a href="https://wa.me/{{ $waNomor }}" target="_blank" rel="noopener">
         <iconify-icon icon="logos:whatsapp-icon" width="34"></iconify-icon>
-        <span><small>WHATSAPP</small><b>(+62) 895-3526-84913</b></span>
+        <span><small>WHATSAPP</small><b>{{ $kt['whatsapp_display'] }}</b></span>
       </a>
-      <a href="https://instagram.com/haoyou.educator" target="_blank" rel="noopener">
+      <a href="https://instagram.com/{{ $igUser }}" target="_blank" rel="noopener">
         <iconify-icon icon="skill-icons:instagram" width="34"></iconify-icon>
-        <span><small>INSTAGRAM</small><b>@haoyou.educator</b></span>
+        <span><small>INSTAGRAM</small><b>{{ '@' . $igUser }}</b></span>
       </a>
-      <a href="https://tiktok.com/@haoyoueducator" target="_blank" rel="noopener">
+      <a href="https://tiktok.com/{{ '@' . $ttUser }}" target="_blank" rel="noopener">
         <iconify-icon icon="logos:tiktok-icon" width="34"></iconify-icon>
-        <span><small>TIKTOK</small><b>@haoyoueducator</b></span>
+        <span><small>TIKTOK</small><b>{{ '@' . $ttUser }}</b></span>
       </a>
       <div>
         <span style="font-size:30px;line-height:1;">📍</span>
-        <span><small>ALAMAT</small><b>Jl. Terusan Dieng No. 9E,<br>Malang 65115</b></span>
+        <span><small>ALAMAT</small><b>{!! nl2br(e($kt['address'])) !!}</b></span>
       </div>
     </div>
-    <p class="hy-copy">© 2026 Haoyou Educator. Semua hak dilindungi.</p>
+    <p class="hy-copy">{{ $kt['copyright'] }}</p>
   </div>
 </footer>
-
-{{-- ===================== DATA DETAIL KELAS ===================== --}}
-@php
-  $ada = fn($p) => file_exists(public_path($p));
-
-  $detailKelas = [
-
-    /* ---------- DAILY ACTIVITY (Regular Class + Kelompok Umur) ---------- */
-    'daily' => [
-      'judul' => 'Regular Class — Daily Activity',
-      'video' => 'kelas-daily.mp4',   
-      'intro' => 'Program pembelajaran Bahasa Mandarin dengan kurikulum Haoyou dirancang untuk kelompok kecil <b>(2–6 peserta per kelas)</b> agar proses belajar lebih efektif dan interaktif.<br><br>Metode pembelajaran menggunakan pendekatan <b>kinesthetic, sensory, dan motoric learning</b> yang disesuaikan dengan usia dan kebutuhan peserta. Setiap sesi dilengkapi aktivitas kreatif dan interaktif untuk meningkatkan partisipasi aktif serta membangun kepercayaan diri dalam berbahasa Mandarin.',
-      'sections' => [
-        [
-          'title' => 'Daily Activity Mandarin',
-          'img'   => 'kelas-daily-2.jpeg',
-          'text'  => 'Fokus pada <b>percakapan sehari-hari</b> dan penggunaan bahasa Mandarin dalam situasi praktis.',
-          'note'  => 'Kelas dilaksanakan <b>2 kali seminggu</b> dengan durasi <b>90 menit per sesi</b>.',
-          'text2' => 'Pembagian fokus sesi:',
-          'list'  => [
-            '<b>Session 1:</b> Reading & Writing (pengenalan dan penulisan hanzi)',
-            '<b>Session 2:</b> Listening & Speaking (latihan pemahaman dan komunikasi aktif)',
-          ],
-        ],
-        [
-          'title' => 'Regular — Kelompok Umur',
-          'img'   => 'kelompok-umur.png',
-          'cards' => [
-            ['t' => '🐛 Maochong (3–6 Tahun)',  'p' => 'Program bahasa Mandarin yang inovatif dan terstruktur dari Haoyou Educator, menggunakan metode pembelajaran berbasis permainan untuk anak usia 3-6 tahun.'],
-            ['t' => '🍃 Jianer (7–9 Tahun)',    'p' => 'Program bahasa Mandarin yang inovatif dan terstruktur dari Haoyou Educator, menggunakan metode pembelajaran berbasis permainan untuk anak 7–9 tahun.'],
-            ['t' => '🦋 Hudie (10–15 Tahun)',   'p' => 'Program bahasa Mandarin yang inovatif dan terstruktur dari Haoyou Educator, menggunakan metode pembelajaran berbasis permainan untuk anak 10–14 tahun.'],
-            ['t' => '☁️ Feixiang (15++ Tahun)', 'p' => 'Kursus bahasa Mandarin baru dan inovatif untuk dewasa usia 15 tahun ke atas, dikembangkan khusus untuk melengkapi kehidupan dewasa yang penuh kesibukan dan membantu mereka mencapai tujuan belajar.'],
-          ],
-        ],
-      ],
-    ],
-
-    /* ---------- HSK ---------- */
-    'hsk' => [
-      'judul' => 'HSK Preparation',
-      'video' => 'kelas-hsk.mp4',
-      'intro' => 'Program <b>persiapan ujian HSK</b> di Haoyou dirancang secara terstruktur, terakselerasi, dan berorientasi hasil. Melalui kurikulum yang telah diplotting secara sistematis dan workbook interaktif eksklusif, peserta dapat mencapai target level dengan <b>waktu yang lebih efisien</b> dibandingkan program konvensional pada umumnya.',
-      'sections' => [
-        [
-          'title' => 'Structured & Accelerated Learning System',
-          'text'  => 'Setiap level HSK memiliki roadmap pembelajaran yang <b>jelas, dengan target capaian</b> di setiap pertemuan. Materi disampaikan secara bertahap dan terintegrasi sehingga tidak ada pengulangan yang tidak perlu atau pembahasan yang melebar dari standar ujian.',
-        ],
-        [
-          'title' => 'Exclusive Interactive Workbook',
-          'text'  => 'Haoyou menyediakan workbook interaktif yang dirancang khusus sesuai standar masing-masing level HSK, yang mencakup:',
-          'list'  => ['Seluruh kosakata dan hanzi <b>sesuai level</b>', '<b>Ilustrasi visual</b> untuk memperkuat pemahaman', 'Urutan penulisan (stroke order) yang <b>sistematis</b>', 'Latihan <b>terarah</b> sesuai materi setiap sesi'],
-          'note'  => 'Peserta tidak hanya menghafal, tetapi memahami pola dan struktur bahasa secara menyeluruh.',
-        ],
-        [
-          'title' => 'Efficient Timeframe with Clear Target',
-          'img'   => 'kelas-hsk-2.jpeg',
-          'text'  => 'Melalui sistem pembelajaran yang terstruktur dan intensif, durasi penyelesaian level menjadi lebih jelas dan terukur. Sebagai gambaran umum:',
-          'list'  => ['<b>HSK 1</b> dapat diselesaikan dalam <b>2 bulan</b>', '<b>HSK 2</b> dapat diselesaikan dalam <b>3 bulan</b>'],
-          'text2' => 'Durasi ini dirancang untuk peserta yang mengikuti program secara konsisten sesuai jadwal yang ditentukan, sehingga bisa naik level lebih cepat tanpa mengurangi kualitas pemahaman dan kesiapan menghadapi ujian resmi.',
-        ],
-        [
-          'title' => 'Exam Strategy & Simulation',
-          'text'  => 'Peserta mendapatkan <b>latihan soal berkala, simulasi ujian, serta strategi manajemen waktu</b> untuk memastikan kesiapan optimal saat mengikuti tes HSK resmi.',
-          'note'  => 'Dengan pendekatan terintegrasi ini, Program HSK Haoyou menghadirkan pembelajaran yang lebih fokus, efisien, dan berorientasi pada hasil nyata.',
-        ],
-        [
-          'title' => 'Target Setiap Level HSK',
-          //'img'   => 'kelas-hsk-3.png',
-          'cols1' => true,
-          'cards' => [
-            ['t' => 'HSK 1', 'p' => '<b>150 kata.</b> Perkenalan diri (nama, negara, usia), angka, waktu, kata tanya dasar, anggota keluarga, hobi sederhana.'],
-            ['t' => 'HSK 2', 'p' => '<b>150 kata baru (total 300).</b> Kehidupan sehari-hari (belanja, transportasi, cuaca, pekerjaan), membahas kegiatan, membuat janji, kalimat perbandingan sederhana.'],
-            ['t' => 'HSK 3', 'p' => '<b>300 kata baru (total 600).</b> Komunikasi dalam kehidupan, studi, dan kerja. Dapat menceritakan pengalaman, rencana, memberi saran, dan menjelaskan alasan.'],
-            ['t' => 'HSK 4', 'p' => '<b>600 kata baru (total 1200).</b> Dapat berdiskusi tentang topik yang lebih abstrak dan luas di berbagai bidang.'],
-            ['t' => 'HSK 5', 'p' => '<b>1300 kata baru (total 2500).</b> Dapat memahami teks panjang, menangkap maksud penulis, dan menggunakan bahasa secara efektif dalam konteks sosial dan profesional.'],
-            ['t' => 'HSK 6', 'p' => '<b>2500 kata baru (total 5000+).</b> Setara dengan penutur asli berpendidikan dalam banyak situasi, mampu melakukan analisis dan evaluasi.'],
-          ],
-        ],
-      ],
-    ],
-
-    /* ---------- BUSINESS ---------- */
-    'business' => [
-      'judul' => 'Business Executive Program',
-      'video' => 'kelas-business.mp4',
-      'intro' => 'Business Executive Program dirancang untuk peserta yang ingin menggunakan Bahasa Mandarin secara <b>profesional dalam dunia kerja dan bisnis.</b><br><br>Program ini tidak hanya berfokus pada kemampuan bahasa, tetapi juga pada kesiapan <b>menghadapi lingkungan kerja</b> dengan perusahaan Tiongkok atau perusahaan yang bekerja sama dengan mitra Tiongkok.',
-      'sections' => [
-        [
-          'title' => 'Professional Communication Training',
-          'text'  => 'Peserta akan mempelajari:',
-          'list'  => ['<b>Business conversation & formal communication</b>', '<b>Email dan korespondensi profesional</b>', '<b>Terminologi bisnis dan industri</b>', '<b>Simulasi meeting dan negosiasi</b>', '<b>Cultural understanding</b> dalam lingkungan kerja Tiongkok'],
-          'note'  => 'Materi dirancang agar peserta mampu berkomunikasi dengan percaya diri dan tepat secara konteks profesional.',
-        ],
-        [
-          'title' => 'Interview Preparation at Every Level',
-          'text'  => 'Pada akhir setiap level, peserta mengikuti sesi khusus: <b>Executive Interview Simulation</b>, yang mencakup:',
-          'list'  => ['Simulasi <b>wawancara kerja</b> dalam Bahasa Mandarin', '<b>Pertanyaan umum</b> yang sering digunakan perusahaan atau atasan Tiongkok', 'Latihan menjawab dengan <b>struktur yang profesional</b>', 'Koreksi <b>pelafalan, intonasi, dan body language</b>'],
-          'note'  => 'Peserta tidak hanya menguasai bahasa, tetapi juga memahami ekspektasi komunikasi dalam budaya kerja Tiongkok.',
-        ],
-        [
-          'title' => 'Career Support & Industry Network Access',
-          // 'img'   => 'kelas-business-2.jpeg',
-          'text'  => 'Sebagai bagian dari komitmen Haoyou terhadap pengembangan karier peserta, kami memberikan akses peluang kerja melalui perusahaan mitra yang bekerja sama dengan Haoyou.<br><br>Peserta yang telah menyelesaikan level tertentu dan memenuhi standar kompetensi dapat <b>direkomendasikan ke perusahaan rekanan.</b> Melalui jalur ini, peserta memiliki peluang penerimaan yang lebih kompetitif dibandingkan jalur pendaftaran umum, karena:',
-          'list'  => ['Kompetensi bahasa telah terstandarisasi', 'Peserta telah melalui evaluasi internal', 'Perusahaan memahami standar pelatihan Haoyou'],
-        ],
-        [
-          'title' => 'Structured & Progressive System',
-          'text'  => 'Program disusun bertahap dari level dasar hingga lanjutan, dengan target kemampuan yang jelas di setiap fase. Setiap level mencakup:',
-          'list'  => ['Target vocabulary & business terminology', 'Practical speaking drills', 'Case study & role play', 'Final interview simulation'],
-        ],
-      ],
-    ],
-
-    /* ---------- TRAVEL ---------- */
-    'travel' => [
-      'judul' => 'Travel Mandarin Immersion Program',
-      'video' => 'kelas-travel.mp4',
-      'intro' => 'Travel Mandarin Immersion Program dirancang untuk peserta yang ingin mempelajari Bahasa Mandarin secara praktis dan langsung <b>menggunakannya dalam situasi nyata</b> saat bepergian ke Tiongkok.<br><br>Program ini tidak hanya berfokus pada percakapan dasar, tetapi juga pada kesiapan komunikasi di <b>berbagai situasi</b> perjalanan internasional.',
-      'sections' => [
-        [
-          'title' => 'Practical Travel Communication Training',
-          'text'  => 'Peserta mempelajari percakapan yang sering digunakan dalam situasi nyata, termasuk:',
-          'list'  => ['Percakapan di bandara dan imigrasi', 'Check-in hotel dan reservasi', 'Memesan makanan di restoran', 'Berbelanja dan menanyakan harga', 'Menggunakan transportasi umum', 'Bertanya arah dan lokasi', 'Situasi darurat ringan'],
-          'note'  => 'Materi berbasis <b>skenario, role-play, dan simulasi</b> agar peserta terbiasa merespons secara spontan dan percaya diri.',
-        ],
-        [
-          'title' => 'Real-Life Application in China',
-          'text'  => 'Haoyou menyelenggarakan <b>Travel Learning Trip ke Tiongkok (opsional)</b> sebagai praktik langsung dari materi yang telah dipelajari. Dalam perjalanan ini, peserta akan:',
-          'list'  => ['Menggunakan Bahasa Mandarin dalam interaksi nyata', 'Berkomunikasi langsung dengan penutur asli', 'Menghadapi situasi autentik di lingkungan lokal'],
-          'note'  => 'Pengalaman belajar jauh lebih mendalam dibandingkan pembelajaran di kelas saja.',
-        ],
-        [
-          'title' => 'Daily Challenge Mission Book',
-          'text'  => 'Setiap peserta menerima <b>Travel Challenge Book</b> berisi misi harian yang harus diselesaikan selama perjalanan. Contoh misi:',
-          'list'  => ['Menanyakan harga makanan kepada penjual lokal', 'Melakukan transaksi tanpa bantuan penerjemah', 'Bertanya arah kepada warga setempat', 'Melakukan pemesanan makanan secara mandiri', 'Melakukan percakapan singkat dengan penduduk lokal'],
-          'text2' => 'Setiap misi yang berhasil divalidasi oleh mentor pendamping. Peserta yang menyelesaikan seluruh tantangan mendapatkan <b>Certificate of Mandarin Travel Achievement</b> serta hadiah apresiasi setelah kembali ke Indonesia.',
-        ],
-        [
-          'title' => 'Confidence & Cultural Understanding',
-          'text'  => 'Selain bahasa, peserta juga akan memahami:',
-          'list'  => ['Etika komunikasi di Tiongkok', 'Budaya antre, transaksi, dan sopan santun', 'Kebiasaan lokal yang penting diketahui wisatawan'],
-          'note'  => 'Peserta tidak hanya bisa berbicara, tetapi juga <b>beradaptasi</b> dengan lingkungan budaya yang berbeda.',
-        ],
-      ],
-    ],
-
-    /* ---------- PRIVATE ---------- */
-    'private' => [
-      'judul' => 'Private Class',
-      'video' => 'private-class.mp4',
-      'intro' => 'Program Private Class dirancang secara fleksibel untuk kebutuhan individu <b>(1-on-1)</b> maupun <b>private group.</b>',
-      'sections' => [
-        [
-          'title' => 'Yang Kami Sediakan',
-          'list'  => ['Kurikulum yang disesuaikan dengan tujuan peserta', 'Kecepatan belajar sesuai kemampuan masing-masing', 'Course outline sebelum sesi dimulai', 'Pembelajaran terarah sesuai jumlah sesi yang diambil'],
-          'note'  => 'Tersedia dalam format <b>online maupun offline</b> dengan durasi <b>90 menit</b> per sesi.',
-        ],
-      ],
-    ],
-
-    /* ---------- NATIVE SPEAKER ---------- */
-    'native' => [
-      'judul' => 'Native Speaker Program',
-      'video' => 'native-speaker.mp4',   // opsional, kalau file tidak ada otomatis tidak tampil
-      'intro' => 'Pembelajaran bersama <b>Native Mandarin Speaker dari China</b> dengan metode komunikasi langsung untuk meningkatkan <b>fluency</b> dan kepercayaan diri.',
-      'sections' => [
-        [
-          'title' => 'Materi Dapat Disesuaikan Untuk',
-          'list'  => ['Daily Conversation', 'Academic Purpose', 'Professional / Business', 'Pronunciation & Fluency Improvement'],
-        ],
-      ],
-    ],
-  ];
-@endphp
 
 {{-- ===================== POPUP DETAIL KELAS ===================== --}}
 <div class="hy-kmodal" id="hyKelasModal" role="dialog" aria-modal="true" aria-labelledby="hyKelasTitle">
@@ -908,43 +690,40 @@
       <button type="button" class="hy-btn" id="hyKelasClose">← Back</button>
     </div>
     <div class="hy-kbody">
-      @foreach ($detailKelas as $key => $d)
-        <div class="hy-kd" data-k="{{ $key }}" data-judul="{{ $d['judul'] }}" hidden>
+      @foreach ($kl['classes'] as $ki => $d)
+        @php $vid = $m($d['video'] ?? null); $img = $vid ? null : $m($d['img'] ?? null); @endphp
+        <div class="hy-kd" data-k="{{ $ki }}" data-judul="{{ $d['judul'] }}" hidden>
 
           <div class="hy-kd-top">
-            <div class="hy-kd-intro">{!! $d['intro'] !!}</div>
-            @if (!empty($d['video']) && $ada('assets/vidio/' . $d['video']))
-              <video class="hy-kd-media" controls playsinline preload="metadata">
-                <source src="{{ asset('assets/vidio/' . $d['video']) }}" type="video/mp4">
-              </video>
-            @elseif (!empty($d['img']) && $ada('assets/img/' . $d['img']))
-              <img class="hy-kd-media" src="{{ asset('assets/img/' . $d['img']) }}" alt="{{ $d['judul'] }}" loading="lazy">
+            <div class="hy-kd-intro">{{ $rich($d['intro'] ?? '') }}</div>
+            @if ($vid)
+              <video class="hy-kd-media" controls playsinline preload="metadata"><source src="{{ $vid }}"></video>
+            @elseif ($img)
+              <img class="hy-kd-media" src="{{ $img }}" alt="{{ $d['judul'] }}" loading="lazy">
             @endif
           </div>
 
-          @foreach ($d['sections'] as $s)
-            @php $punyaImg = !empty($s['img']) && $ada('assets/img/' . $s['img']); @endphp
+          @foreach ($d['sections'] ?? [] as $s)
+            @php $simg = $m($s['img'] ?? null); @endphp
             <div class="hy-kd-sec">
               <h4 class="hy-kd-bar">✓ {{ $s['title'] }}</h4>
-              <div class="hy-kd-in {{ $punyaImg ? 'has-img' : '' }}">
+              <div class="hy-kd-in {{ $simg ? 'has-img' : '' }}">
                 <div>
-                  @if (!empty($s['text']))<p>{!! $s['text'] !!}</p>@endif
-                  @if (!empty($s['list']))
-                    <ul>@foreach ($s['list'] as $li)<li>{!! $li !!}</li>@endforeach</ul>
+                  @if (! empty($s['text']))<p>{{ $rich($s['text']) }}</p>@endif
+                  @if (! empty($s['list']))
+                    <ul>@foreach ($s['list'] as $li)<li>{{ $rich($li) }}</li>@endforeach</ul>
                   @endif
-                  @if (!empty($s['text2']))<p>{!! $s['text2'] !!}</p>@endif
-                  @if (!empty($s['cards']))
-                    <div class="hy-kd-cards {{ !empty($s['cols1']) ? 'c1' : '' }}">
-                      @foreach ($s['cards'] as $c)
-                        <div class="hy-kd-card"><b class="t">{{ $c['t'] }}</b><p>{!! $c['p'] !!}</p></div>
+                  @if (! empty($s['text2']))<p>{{ $rich($s['text2']) }}</p>@endif
+                  @if (! empty($s['cards']))
+                    <div class="hy-kd-cards {{ ! empty($s['cols1']) ? 'c1' : '' }}">
+                      @foreach ($s['cards'] as $cd)
+                        <div class="hy-kd-card"><b class="t">{{ $cd['t'] }}</b><p>{{ $rich($cd['p']) }}</p></div>
                       @endforeach
                     </div>
                   @endif
-                  @if (!empty($s['note']))<div class="hy-kd-note">{!! $s['note'] !!}</div>@endif
+                  @if (! empty($s['note']))<div class="hy-kd-note">{{ $rich($s['note']) }}</div>@endif
                 </div>
-                @if ($punyaImg)
-                  <img src="{{ asset('assets/img/' . $s['img']) }}" alt="{{ $s['title'] }}" loading="lazy">
-                @endif
+                @if ($simg)<img src="{{ $simg }}" alt="{{ $s['title'] }}" loading="lazy">@endif
               </div>
             </div>
           @endforeach
@@ -1007,6 +786,7 @@
     const slides = [...stage.querySelectorAll('.hy-slide')];
     const dotsBox = document.getElementById('hyDots');
     const n = slides.length;
+    if (!n) return;
     const AUTO_MS = 2800;                       // jeda antar slide otomatis (ms)
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let cur = 0, timer = null;
