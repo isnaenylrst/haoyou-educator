@@ -1103,6 +1103,13 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.replacement.bill.invoice');
         Route::put('/siswa/{siswa}/akun', [SiswaController::class, 'updateAccount'])
             ->name('siswa.account');
+
+        Route::get('siswa/import/template', [SiswaController::class, 'importTemplate'])
+            ->name('siswa.import.template');
+        Route::get('siswa/export', [SiswaController::class, 'exportSiswa'])
+            ->name('siswa.export');
+        Route::post('siswa/import', [SiswaController::class, 'importSiswa'])
+            ->name('siswa.import');
     });
 
     // ENROLLMENTS

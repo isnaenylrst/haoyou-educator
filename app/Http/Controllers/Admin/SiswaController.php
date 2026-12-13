@@ -37,6 +37,7 @@ use App\Services\EnrollmentExpiryService;
 use App\Services\PaymentInstallmentService;
 use App\Services\PointService;
 use App\Services\RegistrationFormService;
+use App\Services\StudentImportExportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -2787,4 +2788,45 @@ class SiswaController extends Controller
             'stepDisplay' => $settle ? 2 : 3,
         ]);
     }
+
+    /** Unduh template impor (kosong, dengan dropdown & sheet Referensi dari database). */
+    public function importTemplate(StudentImportExportService $svc)
+    {
+        return response()
+            ->download($svc->template(), 'template-impor-siswa.xlsx')
+            ->deleteFileAfterSend(true);
+    }
+
+    /** Export semua enrollment siswa (format kolom sama dengan template, bisa diimpor ulang). */
+    public function exportSiswa(Request $request, StudentImportExportService $svc)
+    {
+        $path = $svc->export($request->only('status'));
+
+        return response()
+            ->download($path, 'data-siswa-' . now()->format('Ymd-His') . '.xlsx')
+            ->deleteFileAfterSend(true);
+    }
+
+    /**
+     * Impor siswa. mode=check -> hanya memeriksa; mode=import -> menyimpan baris yang valid.
+     * Hasil ditampilkan di halaman Siswa lewat session('import_report').
+     */
+    public function importSiswa(Request $request, StudentImportExportService $svc)
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx', 'max:5120'],
+            'mode' => ['required', 'in:check,import'],
+        ], [
+            'file.required' => 'Pilih file .xlsx terlebih dahulu.',
+            'file.mimes'    => 'File harus berformat .xlsx (gunakan template).',
+            'file.max'      => 'Ukuran file maksimal 5 MB.',
+        ]);
+
+        $commit = $request->input('mode') === 'import';
+
+        $report = $svc->process($request->file('file')->getRealPath(), $commit);
+        $report['mode'] = $request->input('mode');
+
+        return redirect()->route('admin.siswa')->with('import_report', $report);
+    }   
 }

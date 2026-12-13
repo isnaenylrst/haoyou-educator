@@ -19,6 +19,14 @@
         /* Ikon kolom Aksi: selalu 1 baris, tepat di tengah sejajar tulisan "Aksi" (kolom melebar mengikuti jumlah ikon) */
         .row-actions { display:flex; align-items:center; justify-content:center; flex-wrap:nowrap; gap:6px;
                        width:max-content; margin:0 auto; }
+        .import-report { margin:0 0 16px; padding:14px 16px; border-radius:12px; border:1px solid #e5e7eb; background:#fff; }
+        .import-report.ok  { border-color:#bbf7d0; background:#f0fdf4; }
+        .import-report.err { border-color:#fecaca; background:#fef2f2; }
+        .import-report h4 { margin:0 0 6px; font-size:15px; }
+        .import-report ul.sum { margin:0; padding-left:18px; font-size:13px; color:#374151; }
+        .import-errors { margin-top:10px; max-height:240px; overflow:auto; border-top:1px dashed #e5e7eb; padding-top:8px; font-size:13px; }
+        .import-errors div { padding:3px 0; }
+        .import-errors b { color:#b91c1c; }        
     </style>
 @endpush
 
@@ -32,13 +40,31 @@
                 Kelola data siswa aktif, kelas, dan jadwal pembelajaran dengan mudah dan terorganisir.
             </p>
         </div>
-        @if (session('success'))
-        <div class="sd-alert ok">{{ session('success') }}</div>
-        @endif
-        @if (session('error'))
-            <div class="sd-alert err">{{ session('error') }}</div>
-        @endif
+
+        <div class="dashboard-header-actions">
+            <a href="{{ route('admin.siswa.import.template') }}" class="btn btn-secondary" title="Unduh template kosong (dengan dropdown)">
+                <i class="fa-solid fa-file-arrow-down"></i>
+                Template
+            </a>
+
+            <a href="{{ route('admin.siswa.export', request()->only('status')) }}" class="btn btn-secondary" title="Export data siswa ke Excel">
+                <i class="fa-solid fa-file-export"></i>
+                Export
+            </a>
+
+            <button type="button" class="btn btn-primary" onclick="openImportModal()">
+                <i class="fa-solid fa-file-import"></i>
+                Import
+            </button>
+        </div>
     </div>
+
+    @if (session('success'))
+        <div class="sd-alert ok">{{ session('success') }}</div>
+    @endif
+    @if (session('error'))
+        <div class="sd-alert err">{{ session('error') }}</div>
+    @endif
 
     {{-- ========================= STATISTIK ========================= --}}
     @php
@@ -49,6 +75,45 @@
         ));
         $isBaru = request()->boolean('baru');
     @endphp
+
+    @if ($errors->has('file') || $errors->has('mode'))
+        <div class="import-report err">
+            <h4>Impor tidak dijalankan</h4>
+            <div>{{ $errors->first('file') ?: $errors->first('mode') }}</div>
+        </div>
+    @endif
+
+    @if ($r = session('import_report'))
+        @php $isCheck = ($r['mode'] ?? '') === 'check'; @endphp
+        <div class="import-report {{ ! empty($r['fatal']) || ($r['error_count'] ?? 0) > 0 ? 'err' : 'ok' }}">
+            @if (! empty($r['fatal']))
+                <h4>File tidak bisa diproses</h4>
+                <div>{{ $r['fatal'] }}</div>
+            @else
+                <h4>{{ $isCheck ? 'Hasil pemeriksaan (belum ada data yang disimpan)' : 'Impor selesai' }}</h4>
+                <ul class="sum">
+                    <li>Baris dibaca: <b>{{ $r['total'] }}</b></li>
+                    <li>{{ $isCheck ? 'Akan ditambahkan' : 'Ditambahkan' }}: <b>{{ $r['new_enrollments'] }}</b> enrollment
+                        ({{ $r['new_students'] }} siswa baru)</li>
+                    <li>{{ $isCheck ? 'Akan diperbarui' : 'Diperbarui' }}: <b>{{ $r['updated_enrollments'] ?? 0 }}</b> enrollment,
+                        <b>{{ $r['updated_students'] ?? 0 }}</b> data siswa</li>
+                    <li>Tidak berubah / baris kembar di file: <b>{{ $r['skipped'] }}</b></li>
+                    <li>Error: <b>{{ $r['error_count'] }}</b>{{ $r['error_count'] > 0 ? ' (baris ini tidak diimpor, perbaiki lalu unggah ulang file yang sama)' : '' }}</li>
+                </ul>
+
+                @if (! empty($r['errors']))
+                    <div class="import-errors">
+                        @foreach ($r['errors'] as $err)
+                            <div><b>Baris {{ $err['row'] }}</b>{{ $err['username'] ? ' (' . $err['username'] . ')' : '' }}: {{ $err['message'] }}</div>
+                        @endforeach
+                        @if ($r['error_count'] > count($r['errors']))
+                            <div>... dan {{ $r['error_count'] - count($r['errors']) }} error lainnya.</div>
+                        @endif
+                    </div>
+                @endif
+            @endif
+        </div>
+    @endif    
 
     <div class="stat-row">
         <a class="stat-card c-green {{ request('status') === 'Active' ? 'is-active' : '' }}"
@@ -716,12 +781,77 @@
     </div>
 </div>
 
+{{-- ========================= MODAL IMPORT SISWA ========================= --}}
+<div class="modal-overlay" id="importModalOverlay">
+    <div class="modal">
+        <form id="importForm" method="POST" action="{{ route('admin.siswa.import') }}" enctype="multipart/form-data">
+            @csrf
+
+            <div class="modal-head">
+                <div>
+                    <div class="modal-title">Import Data Siswa</div>
+                    <div class="modal-sub">Satu baris = satu program yang diikuti siswa</div>
+                </div>
+                <button type="button" class="modal-close" onclick="closeImportModal()" aria-label="Tutup">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="form-section">
+                    <div class="form-field full">
+                        <label for="import_file">File Excel (.xlsx) *</label>
+                        <input type="file" name="file" id="import_file" accept=".xlsx" required>
+                        <small style="color:#6b7280;">
+                            Gunakan template dari tombol <b>Template</b>. Nama program, paket, dan level harus sama dengan
+                            data sistem (pilih dari dropdown). Yang tidak cocok akan ditolak, tidak membuat paket baru.
+                        </small>
+                    </div>
+                </div>
+
+                <div class="form-section" style="margin-bottom:0;">
+                    <small style="color:#6b7280;">
+                        <b>Periksa File</b> hanya mengecek dan menampilkan error, tidak menyimpan apa pun.
+                        <b>Impor</b> menyimpan baris yang valid dan melewati baris yang error.
+                        Siswa dicocokkan lewat <b>username</b>: yang sudah ada <b>diperbarui</b>, yang belum ada <b>ditambahkan</b>.
+                        Sel yang dikosongkan tidak menghapus data lama. Disarankan klik <b>Periksa File</b> dulu karena impor mengubah data di database.
+                    </small>
+                </div>
+            </div>
+
+            <div class="modal-foot">
+                <div class="modal-foot-right">
+                    <button type="button" class="btn btn-secondary" onclick="closeImportModal()">Batal</button>
+                    <button type="submit" name="mode" value="check" class="btn btn-secondary">
+                        <i class="fa-solid fa-magnifying-glass-chart"></i> Periksa File
+                    </button>
+                    <button type="submit" name="mode" value="import" class="btn btn-primary">
+                        <i class="fa-solid fa-check"></i> Impor
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
 @endsection
 
 
 @push('scripts')
     <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/l10n/id.js"></script>
+    <script>
+        /* IMPORT SISWA */
+        function openImportModal()  { document.getElementById('importModalOverlay').classList.add('open'); }
+        function closeImportModal() { document.getElementById('importModalOverlay').classList.remove('open'); }
+
+        // Cegah klik ganda saat file besar sedang diproses
+        document.getElementById('importForm').addEventListener('submit', function (e) {
+            const btn = e.submitter;
+            setTimeout(() => this.querySelectorAll('button').forEach(b => b.disabled = true), 0);
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memproses...';
+        });
+    </script>
     <script>
         /* FILTER: rentang tanggal bergabung (2 bulan, pilih awal lalu akhir) */
         (function () {

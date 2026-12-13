@@ -1,0 +1,1249 @@
+<?php
+
+namespace App\Services;
+
+use DateTime;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Shared\Date as XlDate;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+
+/**
+ * Import / export data siswa (satu baris = satu enrollment).
+ *
+ *  - template() : file kosong + dropdown + sheet Referensi (diambil dari database)
+ *  - export()   : data siswa saat ini dengan format kolom yang sama (bisa diimpor ulang)
+ *  - process()  : periksa (commit=false) atau simpan (commit=true) file hasil unggahan
+ *
+ * Aturan inti:
+ *  - Hanya 2 status enrollment: Waiting Class (siswa masih berjalan) dan Completed (riwayat).
+ *  - class_id selalu NULL (impor tidak membuat kelas / jadwal).
+ *  - Nama program / paket / level harus sama dengan data sistem. Tidak ada yang dibuat otomatis.
+ *  - UPSERT: username jadi kunci siswa. Username sudah ada = data siswa DIPERBARUI; belum ada = siswa BARU dibuat.
+ *  - Enrollment dikenali dari siswa + paket + enrollment_date: sudah ada = DIPERBARUI, belum ada = DITAMBAHKAN.
+ *  - Sel yang dikosongkan di file TIDAK menimpa data lama; hanya sel yang terisi yang mengubah database.
+ *  - Baris yang isinya sama persis dengan database dihitung "tidak berubah", jadi file yang sama aman diunggah ulang.
+ *  - class_id enrollment yang sudah ada tidak pernah diubah oleh impor.
+ */
+class StudentImportExportService
+{
+    private const STUDENT_LEVEL_ID = 5;   // levels.id_level = 'Student'
+    private const SHEET_DATA       = 'Data Siswa';
+    private const SHEET_REF        = 'Referensi';
+    private const SHEET_HELP       = 'Petunjuk';
+    private const MAX_ROWS         = 2000;
+    private const MAX_ERRORS_SHOWN = 100;
+
+    private const STATUS_SISWA      = ['Active', 'Inactive', 'Graduated'];
+    private const JENIS_PROGRAM     = ['Reguler', 'Private'];
+    private const STATUS_ENROLLMENT = ['Waiting Class', 'Completed'];
+    private const PAYMENT_SCHEME    = ['Lunas', 'Termin'];
+    private const GENDER            = ['Male', 'Female'];
+
+    /** key => [header, wajib?, lebar kolom] — URUTAN = urutan kolom di Excel. */
+    private const COLUMNS = [
+        'nama'                 => ['nama*', true, 28],
+        'username'             => ['username*', true, 26],
+        'password'             => ['password', false, 16],
+        'join_date'            => ['join_date*', true, 13],
+        'status_siswa'         => ['status_siswa', false, 14],
+        'level_saat_ini'       => ['level_saat_ini', false, 26],
+        'jenis_program'        => ['jenis_program*', true, 15],
+        'program'              => ['program', false, 18],
+        'program_paket'        => ['program_paket*', true, 46],
+        'enrollment_date'      => ['enrollment_date*', true, 16],
+        'last_class_date'      => ['last_class_date', false, 16],
+        'status_enrollment'    => ['status_enrollment*', true, 18],
+        'payment_scheme'       => ['payment_scheme', false, 14],
+        'termin_count'         => ['termin_count', false, 13],
+        'registration_fee'     => ['registration_fee', false, 16],
+        'activity_fee'         => ['activity_fee', false, 13],
+        'discount'             => ['discount', false, 11],
+        'activity_fee_paid_at' => ['activity_fee_paid_at', false, 20],
+        'points'               => ['points', false, 9],
+        'catatan'              => ['catatan', false, 32],
+        'gender'               => ['gender', false, 10],
+        'birth_date'           => ['birth_date', false, 13],
+        'phone'                => ['phone', false, 16],
+        'parent_name'          => ['parent_name', false, 20],
+        'parent_phone'         => ['parent_phone', false, 16],
+        'address'              => ['address', false, 28],
+        'school'               => ['school', false, 20],
+    ];
+
+    private const DATE_KEYS  = ['join_date', 'enrollment_date', 'last_class_date', 'activity_fee_paid_at', 'birth_date'];
+    private const TEXT_KEYS  = ['username', 'password', 'phone', 'parent_phone'];
+    private const MONEY_KEYS = ['registration_fee', 'activity_fee', 'discount'];
+
+    /* ====================================================================
+     *  TEMPLATE
+     * ==================================================================== */
+
+    /** Buat template kosong, kembalikan path file sementara (.xlsx). */
+    public function template(): string
+    {
+        return $this->build([]);
+    }
+
+    /* ====================================================================
+     *  EXPORT
+     * ==================================================================== */
+
+    /** @param array{status?:?string} $filters */
+    public function export(array $filters = []): string
+    {
+        $q = DB::table('class_enrollments as e')
+            ->join('students as s', 's.id', '=', 'e.student_id')
+            ->join('users as u', 'u.id', '=', 's.user_id')
+            ->leftJoin('candidate_students as c', 'c.id', '=', 's.candidate_student_id')
+            ->leftJoin('program_packages as pp', 'pp.id', '=', 'e.program_package_id')
+            ->leftJoin('programs as pr', 'pr.id', '=', 'pp.program_id')
+            ->leftJoin('private_packages as pv', 'pv.id', '=', 'e.private_package_id')
+            ->leftJoin('program_levels as l', 'l.id', '=', 's.current_level_id')
+            ->leftJoin('program_categories as lc', 'lc.id', '=', 'l.category_id')
+            ->leftJoin('programs as lp', 'lp.id', '=', 'l.program_id')
+            ->whereNull('e.deleted_at')
+            ->orderBy('s.id')->orderBy('e.enrollment_date')->orderBy('e.id')
+            ->select([
+                's.name', 'u.username', 's.join_date', 's.status as student_status', 's.points',
+                's.activity_fee_paid_at',
+                'l.level_name', 'lc.category_name', 'lp.program_name as level_program',
+                'e.private_package_id', 'e.enrollment_date', 'e.last_class_date',
+                'e.status as enrollment_status', 'e.payment_scheme', 'e.termin_count',
+                'e.registration_fee', 'e.activity_fee', 'e.discount', 'e.notes',
+                'pr.program_name', 'pp.package_name as reg_package', 'pv.package_name as priv_package',
+                'c.gender', 'c.birth_date', 'c.phone', 'c.parent_name', 'c.parent_phone', 'c.address', 'c.school',
+            ]);
+
+        $status = $filters['status'] ?? null;
+        if ($status && in_array($status, self::STATUS_SISWA, true)) {
+            $q->where('s.status', $status);
+        }
+
+        $rows = [];
+        foreach ($q->get() as $r) {
+            $isPrivate = ! empty($r->private_package_id);
+            $level = $r->level_name
+                ? ($r->category_name ? $r->category_name . ' - ' . $r->level_name : $r->level_name)
+                : null;
+
+            $rows[] = [
+                'nama'                 => $r->name,
+                'username'             => $r->username,
+                'password'             => null, // tidak pernah diekspor
+                'join_date'            => $r->join_date,
+                'status_siswa'         => $r->student_status,
+                'level_saat_ini'       => $level,
+                'jenis_program'        => $isPrivate ? 'Private' : 'Reguler',
+                'program'              => $isPrivate ? $r->level_program : $r->program_name,
+                'program_paket'        => $isPrivate ? $r->priv_package : $r->reg_package,
+                'enrollment_date'      => $r->enrollment_date,
+                'last_class_date'      => $r->last_class_date,
+                'status_enrollment'    => $r->enrollment_status,
+                'payment_scheme'       => $r->payment_scheme,
+                'termin_count'         => $r->payment_scheme === 'Termin' ? $r->termin_count : null,
+                'registration_fee'     => (float) $r->registration_fee ?: null,
+                'activity_fee'         => (float) $r->activity_fee ?: null,
+                'discount'             => (float) $r->discount ?: null,
+                'activity_fee_paid_at' => $r->activity_fee_paid_at,
+                'points'               => $r->points ?: null,
+                'catatan'              => $r->notes,
+                'gender'               => $r->gender,
+                'birth_date'           => $r->birth_date,
+                'phone'                => $r->phone,
+                'parent_name'          => $r->parent_name,
+                'parent_phone'         => $r->parent_phone,
+                'address'              => $r->address,
+                'school'               => $r->school,
+            ];
+        }
+
+        return $this->build($rows);
+    }
+
+    /* ====================================================================
+     *  PROSES IMPOR
+     * ==================================================================== */
+
+    /**
+     * @return array{total:int,new_enrollments:int,new_students:int,updated_enrollments:int,updated_students:int,skipped:int,error_count:int,errors:array,fatal:?string}
+     */
+    public function process(string $path, bool $commit): array
+    {
+        $report = [
+            'total' => 0, 'new_enrollments' => 0, 'new_students' => 0,
+            'updated_enrollments' => 0, 'updated_students' => 0,
+            'skipped' => 0, 'error_count' => 0, 'errors' => [], 'fatal' => null,
+        ];
+
+        /* ---------- 1. baca file ---------- */
+        try {
+            $reader = IOFactory::createReader('Xlsx');
+            $reader->setReadDataOnly(true);
+            $book  = $reader->load($path);
+            $sheet = $book->getSheetByName(self::SHEET_DATA);
+        } catch (\Throwable $e) {
+            Log::warning('Impor siswa: file tidak terbaca', ['error' => $e->getMessage()]);
+            $report['fatal'] = 'File tidak bisa dibaca. Pastikan file berformat .xlsx dan berasal dari template.';
+
+            return $report;
+        }
+
+        if (! $sheet) {
+            $report['fatal'] = "Sheet '" . self::SHEET_DATA . "' tidak ditemukan. Gunakan template dari tombol Template.";
+
+            return $report;
+        }
+
+        $grid = $sheet->toArray(null, false, false, false); // tanpa menghitung formula (cek_baris diabaikan)
+        if (count($grid) < 2) {
+            $report['fatal'] = 'Sheet Data Siswa masih kosong.';
+
+            return $report;
+        }
+
+        /* ---------- 2. petakan header ---------- */
+        $map = [];
+        foreach ($grid[0] as $i => $h) {
+            $key = $this->headerKey($h);
+            if ($key !== null && ! isset($map[$key])) {
+                $map[$key] = $i;
+            }
+        }
+        $missing = [];
+        foreach (self::COLUMNS as $key => [$header, $required]) {
+            if ($required && ! isset($map[$key])) {
+                $missing[] = $header;
+            }
+        }
+        if ($missing) {
+            $report['fatal'] = 'Kolom wajib tidak ditemukan: ' . implode(', ', $missing)
+                . '. Jangan mengubah / menghapus header; unduh ulang template.';
+
+            return $report;
+        }
+
+        /* ---------- 3. kumpulkan baris tidak kosong ---------- */
+        $items = [];
+        foreach ($grid as $idx => $raw) {
+            if ($idx === 0) {
+                continue;
+            }
+            $row = [];
+            $any = false;
+            foreach (array_keys(self::COLUMNS) as $key) {
+                $v = isset($map[$key]) ? $this->cleanCell($raw[$map[$key]] ?? null, $key) : null;
+                $row[$key] = $v;
+                $any = $any || $v !== null;
+            }
+            if (! $any) {
+                continue;
+            }
+            $items[] = ['line' => $idx + 1, 'd' => $row];
+        }
+
+        $report['total'] = count($items);
+        if ($report['total'] === 0) {
+            $report['fatal'] = 'Tidak ada baris data pada sheet Data Siswa.';
+
+            return $report;
+        }
+        if ($report['total'] > self::MAX_ROWS) {
+            $report['fatal'] = 'Maksimal ' . self::MAX_ROWS . ' baris per file (file ini ' . $report['total'] . ' baris). Pecah menjadi beberapa file.';
+
+            return $report;
+        }
+
+        /* ---------- 4. data referensi & data yang sudah ada ---------- */
+        $ref = $this->loadRefs();
+
+        $usernames = [];
+        $hasWaiting = [];
+        foreach ($items as $it) {
+            $u = $this->username($it['d']['username']);
+            if ($u === '') {
+                continue;
+            }
+            $usernames[$u] = true;
+            if ($this->norm($it['d']['status_enrollment']) === 'waiting class') {
+                $hasWaiting[$u] = true;
+            }
+        }
+
+        $users = [];       // username => {id, name, level_id}
+        foreach (array_chunk(array_keys($usernames), 500) as $chunk) {
+            foreach (DB::table('users')->whereIn('username', $chunk)->get(['id', 'username', 'name', 'level_id']) as $u) {
+                $users[mb_strtolower($u->username)] = $u;
+            }
+        }
+        $studentRows   = [];   // user_id => baris students
+        $studentOfUser = [];   // user_id => student_id
+        $candidateRows = [];   // candidate_student_id => baris candidate_students
+        $knownEnroll   = [];   // "studentId|tipe|paketId|tanggal" => baris class_enrollments
+        if ($users) {
+            $userIds = collect($users)->pluck('id')->all();
+            foreach (array_chunk($userIds, 500) as $chunk) {
+                $rows = DB::table('students')->whereIn('user_id', $chunk)->get([
+                    'id', 'user_id', 'candidate_student_id', 'current_level_id', 'name',
+                    'points', 'join_date', 'activity_fee_paid_at', 'status',
+                ]);
+                foreach ($rows as $st) {
+                    $studentRows[$st->user_id]   = $st;
+                    $studentOfUser[$st->user_id] = $st->id;
+                }
+            }
+            $candIds = collect($studentRows)->pluck('candidate_student_id')->filter()->unique()->values()->all();
+            foreach (array_chunk($candIds, 500) as $chunk) {
+                $rows = DB::table('candidate_students')->whereIn('id', $chunk)->get([
+                    'id', 'name', 'gender', 'birth_date', 'phone', 'parent_name', 'parent_phone', 'address', 'school',
+                ]);
+                foreach ($rows as $c) {
+                    $candidateRows[$c->id] = $c;
+                }
+            }
+            if ($studentOfUser) {
+                foreach (array_chunk(array_values($studentOfUser), 500) as $chunk) {
+                    $q = DB::table('class_enrollments')->whereNull('deleted_at')->whereIn('student_id', $chunk)
+                        ->orderBy('id')
+                        ->get([
+                            'id', 'student_id', 'program_package_id', 'private_package_id', 'enrollment_date',
+                            'last_class_date', 'registration_fee', 'activity_fee', 'discount', 'notes',
+                            'payment_scheme', 'termin_count', 'status',
+                        ]);
+                    foreach ($q as $e) {
+                        $k = $this->enrollKey($e->student_id, $e->private_package_id ? 'P' : 'R',
+                            $e->private_package_id ?: $e->program_package_id, substr((string) $e->enrollment_date, 0, 10));
+                        $knownEnroll[$k] ??= $e;
+                    }
+                }
+            }
+        }
+
+        $defaultPassword = (string) config('app.import_default_password', '');
+
+        /* ---------- 5. validasi tiap baris ---------- */
+        $valid        = [];
+        $seenInFile   = [];   // kunci enrollment yang sudah muncul di file ini
+        $createdUsers = [];   // username yang akan dibuat (siswa baru) dari baris valid sebelumnya
+        $plannedStudent = []; // username yang data siswanya sudah direncanakan (baris pertama per siswa yang dipakai)
+
+        foreach ($items as $it) {
+            $line = $it['line'];
+            $d    = $it['d'];
+            $uname = $this->username($d['username']);
+
+            $fail = function (string $msg) use (&$report, $line, $d) {
+                $report['error_count']++;
+                if (count($report['errors']) < self::MAX_ERRORS_SHOWN) {
+                    $report['errors'][] = ['row' => $line, 'username' => $d['username'] ?? '', 'message' => $msg];
+                }
+            };
+
+            // (a) kolom wajib
+            $blank = [];
+            foreach (self::COLUMNS as $key => [$header, $required]) {
+                if ($required && ($d[$key] === null || $d[$key] === '')) {
+                    $blank[] = $header;
+                }
+            }
+            if ($blank) {
+                $fail('Kolom wajib kosong: ' . implode(', ', $blank) . '.');
+                continue;
+            }
+
+            // (b) username
+            if (! preg_match('/^[a-z0-9._-]{3,100}$/', $uname)) {
+                $fail("username '{$d['username']}' tidak valid (3-100 karakter: huruf, angka, titik, garis bawah, strip; tanpa spasi).");
+                continue;
+            }
+            $existingUser = $users[$uname] ?? null;
+            if ($existingUser && (int) $existingUser->level_id !== self::STUDENT_LEVEL_ID) {
+                $fail("username '{$uname}' sudah dipakai akun non-siswa. Ganti username.");
+                continue;
+            }
+
+            // (c) jenis program
+            $jenis = $this->pick($d['jenis_program'], self::JENIS_PROGRAM);
+            if (! $jenis) {
+                $fail("jenis_program '{$d['jenis_program']}' tidak valid. Pilih Reguler atau Private.");
+                continue;
+            }
+
+            // (d) program
+            $programId = null;
+            if ($d['program'] !== null) {
+                $programId = $ref['programs'][$this->norm($d['program'])] ?? null;
+                if (! $programId) {
+                    $fail("program '{$d['program']}' tidak ada di sistem. Pilih dari dropdown.");
+                    continue;
+                }
+            } elseif ($jenis === 'Reguler') {
+                $fail('Jenis Reguler: kolom program wajib diisi.');
+                continue;
+            }
+
+            // (e) paket
+            if ($jenis === 'Reguler') {
+                $pkgId = $ref['reg'][$programId][$this->norm($d['program_paket'])] ?? null;
+                if (! $pkgId) {
+                    $fail("program_paket '{$d['program_paket']}' tidak ditemukan di program '{$d['program']}'. Pilih dari dropdown.");
+                    continue;
+                }
+                $type = 'R';
+            } else {
+                $pkgId = $ref['priv'][$this->norm($d['program_paket'])] ?? null;
+                if (! $pkgId) {
+                    $fail("program_paket '{$d['program_paket']}' bukan paket Private di sistem. Pilih dari dropdown.");
+                    continue;
+                }
+                $type = 'P';
+            }
+
+            // (f) tanggal
+            $dates = [];
+            $bad = null;
+            foreach (self::DATE_KEYS as $k) {
+                if ($d[$k] === null) {
+                    $dates[$k] = null;
+                    continue;
+                }
+                $dt = $this->parseDate($d[$k]);
+                if (! $dt) {
+                    $bad = "{$k} '{$d[$k]}' bukan tanggal yang valid (gunakan YYYY-MM-DD).";
+                    break;
+                }
+                $dates[$k] = $dt;
+            }
+            if ($bad) {
+                $fail($bad);
+                continue;
+            }
+            if ($dates['last_class_date'] && $dates['last_class_date'] < $dates['enrollment_date']) {
+                $fail('last_class_date tidak boleh lebih awal dari enrollment_date.');
+                continue;
+            }
+
+            // (g) baris kembar di dalam file → dilewati (bukan error). Yang sudah ada di database = diperbarui.
+            $studentId = $existingUser ? ($studentOfUser[$existingUser->id] ?? null) : null;
+            $keyFile = "{$uname}|{$type}|{$pkgId}|{$dates['enrollment_date']}";
+            if (isset($seenInFile[$keyFile])) {
+                $report['skipped']++;
+                continue;
+            }
+
+            // (h) status enrollment & status siswa
+            $stEnroll = $this->pick($d['status_enrollment'], self::STATUS_ENROLLMENT);
+            if (! $stEnroll) {
+                $fail("status_enrollment '{$d['status_enrollment']}' tidak valid. Hanya Waiting Class atau Completed.");
+                continue;
+            }
+            $stStudent = null;
+            if ($d['status_siswa'] !== null) {
+                $stStudent = $this->pick($d['status_siswa'], self::STATUS_SISWA);
+                if (! $stStudent) {
+                    $fail("status_siswa '{$d['status_siswa']}' tidak valid. Pilih Active, Inactive atau Graduated.");
+                    continue;
+                }
+            }
+            $waitingAnywhere = $stEnroll === 'Waiting Class' || isset($hasWaiting[$uname]);
+            if ($stEnroll === 'Waiting Class') {
+                if ($dates['last_class_date']) {
+                    $fail('Waiting Class: last_class_date harus dikosongkan.');
+                    continue;
+                }
+            } elseif (! $dates['last_class_date']) {
+                $fail('Completed: last_class_date wajib diisi.');
+                continue;
+            }
+            if ($stStudent !== null) {
+                if ($waitingAnywhere && $stStudent !== 'Active') {
+                    $fail('Siswa ini punya enrollment Waiting Class, jadi status_siswa harus Active.');
+                    continue;
+                }
+                if (! $waitingAnywhere && $stStudent === 'Active') {
+                    $fail('Completed: status_siswa harus Inactive atau Graduated.');
+                    continue;
+                }
+            }
+
+            // (i) level saat ini
+            $levelId = null;
+            if ($d['level_saat_ini'] !== null) {
+                if (! $programId) {
+                    $fail('level_saat_ini butuh kolom program.');
+                    continue;
+                }
+                $lv = $ref['levels'][$this->norm($d['level_saat_ini'])] ?? null;
+                if (! $lv || (int) $lv['program_id'] !== (int) $programId) {
+                    $fail("level_saat_ini '{$d['level_saat_ini']}' tidak ditemukan di program '{$d['program']}'. Pilih dari dropdown (format Kategori - Level).");
+                    continue;
+                }
+                $levelId = $lv['id'];
+            }
+
+            // (j) pembayaran
+            $scheme = null;   // kosong = tidak mengubah (enrollment baru: Lunas)
+            if ($d['payment_scheme'] !== null) {
+                $scheme = $this->pick($d['payment_scheme'], self::PAYMENT_SCHEME);
+                if (! $scheme) {
+                    $fail("payment_scheme '{$d['payment_scheme']}' tidak valid. Pilih Lunas atau Termin.");
+                    continue;
+                }
+            }
+            $termin = null;   // kosong = tidak mengubah (enrollment baru: 3)
+            if ($d['termin_count'] !== null) {
+                if (! ctype_digit($d['termin_count']) || (int) $d['termin_count'] < 2 || (int) $d['termin_count'] > 12) {
+                    $fail('termin_count harus bilangan bulat 2-12.');
+                    continue;
+                }
+                $termin = (int) $d['termin_count'];
+            }
+            $money = [];
+            $bad = null;
+            foreach (self::MONEY_KEYS as $k) {
+                $val = $this->parseMoney($d[$k]);
+                if ($val === false) {
+                    $bad = "{$k} '{$d[$k]}' harus berupa angka (tanpa Rp / titik).";
+                    break;
+                }
+                $money[$k] = $d[$k] === null ? null : $val;   // kosong = tidak mengubah (enrollment baru: 0)
+            }
+            if ($bad) {
+                $fail($bad);
+                continue;
+            }
+            $points = null;   // kosong = tidak mengubah (siswa baru: 0)
+            if ($d['points'] !== null) {
+                if (! ctype_digit($d['points'])) {
+                    $fail('points harus bilangan bulat >= 0.');
+                    continue;
+                }
+                $points = (int) $d['points'];
+            }
+
+            // (k) data diri (calon siswa). Siswa yang belum punya data diri: gender, birth_date, phone harus lengkap.
+            $studentRow   = $existingUser ? ($studentRows[$existingUser->id] ?? null) : null;
+            $candidateRow = ($studentRow && $studentRow->candidate_student_id)
+                ? ($candidateRows[$studentRow->candidate_student_id] ?? null) : null;
+            $diri = array_filter([$d['gender'], $d['birth_date'], $d['phone']], fn ($v) => $v !== null);
+            $gender = null;
+            if ($diri && ! $candidateRow && count($diri) < 3) {
+                $fail('Data Diri: gender, birth_date, phone harus diisi semua (atau kosongkan ketiganya).');
+                continue;
+            }
+            if ($d['gender'] !== null) {
+                $gender = $this->pick($d['gender'], self::GENDER);
+                if (! $gender) {
+                    $fail("gender '{$d['gender']}' tidak valid. Pilih Male atau Female.");
+                    continue;
+                }
+            }
+
+            // (l) akun baru / ganti password akun lama (hanya bila kolom password diisi)
+            $isNewUser    = ! $existingUser && ! isset($createdUsers[$uname]);
+            $isNewStudent = ! $studentId && ! isset($createdUsers[$uname]);
+            $password = null;
+            if ($isNewUser) {
+                $password = $d['password'] ?? $defaultPassword;
+                if ($password === '' || $password === null) {
+                    $fail('password kosong dan password default belum diatur (set IMPORT_DEFAULT_PASSWORD di .env).');
+                    continue;
+                }
+                if (mb_strlen($password) < 6) {
+                    $fail('password minimal 6 karakter.');
+                    continue;
+                }
+            } elseif ($existingUser && $d['password'] !== null) {
+                if (mb_strlen($d['password']) < 6) {
+                    $fail('password minimal 6 karakter.');
+                    continue;
+                }
+                $password = $d['password'];
+            }
+            $passwordChange = ! $isNewUser && $password !== null;
+
+            /* ---- rencana simpan: baru / diperbarui / tidak berubah ---- */
+            $firstOfStudent = ! isset($plannedStudent[$uname]);
+            $plannedStudent[$uname] = true;
+            $notNull = fn ($x) => $x !== null;
+
+            $studentChanges = $candidateChanges = $userChanges = [];
+            $candidateCreate = false;
+            if ($firstOfStudent && $studentRow) {
+                $studentChanges = $this->changes($studentRow, array_filter([
+                    'name'                 => $d['nama'],
+                    'current_level_id'     => $levelId,
+                    'points'               => $points,
+                    'join_date'            => $dates['join_date'],
+                    'activity_fee_paid_at' => $dates['activity_fee_paid_at'],
+                    'status'               => $stStudent,
+                ], $notNull));
+
+                if ($candidateRow) {
+                    $candidateChanges = $this->changes($candidateRow, array_filter([
+                        'name'         => $d['nama'],
+                        'gender'       => $gender,
+                        'birth_date'   => $dates['birth_date'],
+                        'phone'        => $d['phone'],
+                        'parent_name'  => $d['parent_name'],
+                        'parent_phone' => $d['parent_phone'],
+                        'address'      => $d['address'],
+                        'school'       => $d['school'],
+                    ], $notNull));
+                } elseif ($gender) {
+                    $candidateCreate = true;
+                }
+            }
+            if ($firstOfStudent && $existingUser) {
+                $userChanges = $this->changes($existingUser, ['name' => $d['nama']]);
+            }
+            $studentTouched = $studentChanges || $candidateChanges || $candidateCreate || $userChanges;
+
+            $existingEnroll = $studentId
+                ? ($knownEnroll[$this->enrollKey($studentId, $type, $pkgId, $dates['enrollment_date'])] ?? null)
+                : null;
+            $enrollChanges = [];
+            if ($existingEnroll) {
+                $enrollNew = array_filter([
+                    'registration_fee' => $money['registration_fee'],
+                    'activity_fee'     => $money['activity_fee'],
+                    'discount'         => $money['discount'],
+                    'notes'            => $d['catatan'],
+                    'payment_scheme'   => $scheme,
+                    'termin_count'     => $termin,
+                    'status'           => $stEnroll,
+                ], $notNull);
+                $enrollNew['last_class_date'] = $dates['last_class_date']; // kosong di sini memang bermakna (Waiting Class)
+                $enrollChanges = $this->changes($existingEnroll, $enrollNew);
+            }
+
+            $seenInFile[$keyFile] = true;
+
+            // tidak ada yang berbeda dari database → dilewati
+            if (! $isNewStudent && ! $studentTouched && ! $passwordChange && $existingEnroll && ! $enrollChanges) {
+                $report['skipped']++;
+                continue;
+            }
+
+            /* ---- baris lolos ---- */
+            $createdUsers[$uname] = true;
+            if ($isNewStudent) {
+                $report['new_students']++;
+            } elseif ($studentTouched || $passwordChange) {
+                $report['updated_students']++;
+            }
+            if (! $existingEnroll) {
+                $report['new_enrollments']++;
+            } elseif ($enrollChanges) {
+                $report['updated_enrollments']++;
+            }
+
+            $valid[] = [
+                'uname' => $uname, 'd' => $d, 'dates' => $dates, 'type' => $type, 'pkg' => $pkgId,
+                'program_id' => $programId, 'level_id' => $levelId, 'gender' => $gender,
+                'st_enroll' => $stEnroll,
+                'st_student' => $stStudent ?? ($waitingAnywhere ? 'Active' : 'Inactive'),
+                'scheme' => $scheme ?? 'Lunas', 'termin' => $termin ?? 3,
+                'money' => array_map(fn ($m) => $m ?? 0.0, $money), 'points' => $points ?? 0,
+                'password' => $password, 'new_user' => $isNewUser,
+                'student_id' => $studentId, 'candidate_id' => $candidateRow->id ?? null,
+                'student_changes' => $studentChanges, 'candidate_changes' => $candidateChanges,
+                'candidate_create' => $candidateCreate, 'user_changes' => $userChanges,
+                'enroll_id' => $existingEnroll->id ?? null, 'enroll_changes' => $enrollChanges,
+            ];
+        }
+
+        /* ---------- 6. simpan ---------- */
+        if ($commit && $valid) {
+            try {
+                DB::transaction(fn () => $this->persist($valid, $users, $studentOfUser));
+            } catch (\Throwable $e) {
+                Log::error('Impor siswa gagal disimpan', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
+                $report['fatal'] = 'Terjadi kesalahan saat menyimpan. Tidak ada data yang tersimpan; periksa log aplikasi.';
+                $report['new_enrollments'] = 0;
+                $report['new_students'] = 0;
+                $report['updated_enrollments'] = 0;
+                $report['updated_students'] = 0;
+            }
+        }
+
+        return $report;
+    }
+
+    /**
+     * @param array<int,array> $valid
+     * @param array<string,object> $users
+     * @param array<int,int> $studentOfUser
+     */
+    private function persist(array $valid, array $users, array $studentOfUser): void
+    {
+        $now = now();
+        $studentIds = []; // username => student_id (yang dibuat / dipakai selama impor ini)
+
+        foreach ($valid as $v) {
+            $u = $v['uname'];
+            $d = $v['d'];
+
+            // Data siswa diproses sekali per siswa (dari baris pertama yang lolos)
+            if (! isset($studentIds[$u])) {
+                $userId = isset($users[$u]) ? $users[$u]->id : null;
+                $sid = $v['student_id'];
+
+                if (! $sid) {
+                    /* ---- siswa baru ---- */
+                    if (! $userId) {
+                        $userId = DB::table('users')->insertGetId([
+                            'level_id'   => self::STUDENT_LEVEL_ID,
+                            'username'   => $u,
+                            'name'       => $d['nama'],
+                            'password'   => Hash::make($v['password']),
+                            'status'     => 'Active',
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                    }
+
+                    $candidateId = $v['gender'] ? $this->insertCandidate($v, $now) : null;
+
+                    $sid = DB::table('students')->insertGetId([
+                        'candidate_student_id' => $candidateId,
+                        'user_id'              => $userId,
+                        'current_level_id'     => $v['level_id'],
+                        'name'                 => $d['nama'],
+                        'points'               => $v['points'],
+                        'join_date'            => $v['dates']['join_date'],
+                        'activity_fee_paid_at' => $v['dates']['activity_fee_paid_at'],
+                        'status'               => $v['st_student'],
+                        'created_at'           => $now,
+                        'updated_at'           => $now,
+                    ]);
+                } else {
+                    /* ---- siswa sudah ada: perbarui yang berubah ---- */
+                    if ($v['student_changes']) {
+                        DB::table('students')->where('id', $sid)->update($v['student_changes'] + ['updated_at' => $now]);
+                    }
+                    if ($v['candidate_changes']) {
+                        DB::table('candidate_students')->where('id', $v['candidate_id'])
+                            ->update($v['candidate_changes'] + ['updated_at' => $now]);
+                    } elseif ($v['candidate_create']) {
+                        $candidateId = $this->insertCandidate($v, $now);
+                        DB::table('students')->where('id', $sid)
+                            ->update(['candidate_student_id' => $candidateId, 'updated_at' => $now]);
+                    }
+                }
+
+                // akun login lama: nama ikut berubah; password hanya bila kolom password diisi
+                $changePassword = $v['password'] !== null && ! $v['new_user'];
+                if ($userId && ($v['user_changes'] || $changePassword)) {
+                    $upd = $v['user_changes'];
+                    if ($changePassword) {
+                        $upd['password'] = Hash::make($v['password']);
+                    }
+                    DB::table('users')->where('id', $userId)->update($upd + ['updated_at' => $now]);
+                }
+
+                $studentIds[$u] = $sid;
+            }
+
+            if ($v['enroll_id']) {
+                // enrollment sudah ada: perbarui yang berubah (class_id tidak disentuh)
+                if ($v['enroll_changes']) {
+                    DB::table('class_enrollments')->where('id', $v['enroll_id'])
+                        ->update($v['enroll_changes'] + ['updated_at' => $now]);
+                }
+                continue;
+            }
+
+            DB::table('class_enrollments')->insert([
+                'student_id'          => $studentIds[$u],
+                'class_id'            => null,
+                'program_package_id'  => $v['type'] === 'R' ? $v['pkg'] : null,
+                'private_package_id'  => $v['type'] === 'P' ? $v['pkg'] : null,
+                'enrollment_date'     => $v['dates']['enrollment_date'],
+                'last_class_date'     => $v['dates']['last_class_date'],
+                'registration_fee'    => $v['money']['registration_fee'],
+                'activity_fee'        => $v['money']['activity_fee'],
+                'discount'            => $v['money']['discount'],
+                'notes'               => $d['catatan'],
+                'payment_scheme'      => $v['scheme'],
+                'termin_count'        => $v['termin'],
+                'is_additional_program' => 0,
+                'status'              => $v['st_enroll'],
+                'created_at'          => $now,
+                'updated_at'          => $now,
+            ]);
+        }
+    }
+
+    /** Buat baris candidate_students (data diri) dari satu baris impor; kembalikan id-nya. */
+    private function insertCandidate(array $v, $now): int
+    {
+        $d = $v['d'];
+
+        return DB::table('candidate_students')->insertGetId([
+            'name'                => $d['nama'],
+            'gender'              => $v['gender'],
+            'birth_date'          => $v['dates']['birth_date'],
+            'phone'               => $d['phone'],
+            'parent_name'         => $d['parent_name'],
+            'parent_phone'        => $d['parent_phone'],
+            'address'             => $d['address'],
+            'school'              => $d['school'],
+            'program_id'          => $v['type'] === 'R' ? $v['program_id'] : null,
+            'private_package_id'  => $v['type'] === 'P' ? $v['pkg'] : null,
+            'created_at'          => $now,
+            'updated_at'          => $now,
+        ]);
+    }
+
+    /** Kolom pada $new yang nilainya berbeda dari baris $current (hanya yang berubah). */
+    private function changes(object $current, array $new): array
+    {
+        $numeric = ['points', 'termin_count', 'current_level_id', 'registration_fee', 'activity_fee', 'discount'];
+        $out = [];
+        foreach ($new as $k => $v) {
+            $cur = $current->{$k} ?? null;
+            if (in_array($k, $numeric, true) && $cur !== null && $v !== null) {
+                if (abs((float) $cur - (float) $v) < 0.005) {
+                    continue;
+                }
+            } else {
+                $a = (is_string($cur) && preg_match('/^\d{4}-\d{2}-\d{2}/', $cur)) ? substr($cur, 0, 10) : (string) $cur;
+                if ($a === (string) $v) {
+                    continue;
+                }
+            }
+            $out[$k] = $v;
+        }
+
+        return $out;
+    }
+
+    /* ====================================================================
+     *  PEMBUAT WORKBOOK (template & export)
+     * ==================================================================== */
+
+    /** @param array<int,array<string,mixed>> $rows */
+    private function build(array $rows): string
+    {
+        $ref = $this->referenceLists();
+
+        $book = new Spreadsheet();
+        $help = $book->getActiveSheet();
+        $help->setTitle(self::SHEET_HELP);
+        $data = $book->createSheet();
+        $data->setTitle(self::SHEET_DATA);
+        $refSheet = $book->createSheet();
+        $refSheet->setTitle(self::SHEET_REF);
+
+        $this->fillHelp($help);
+        $this->fillRef($book, $refSheet, $ref);
+        $last = $this->fillData($data, $rows, $ref);
+
+        $book->setActiveSheetIndexByName(self::SHEET_DATA);
+
+        $base = tempnam(sys_get_temp_dir(), 'siswa_');
+        $path = $base . '.xlsx';
+        (new Xlsx($book))->save($path);
+        @unlink($base);
+        $book->disconnectWorksheets();
+
+        return $path;
+    }
+
+    private function fillHelp(Worksheet $ws): void
+    {
+        $lines = [
+            ['TEMPLATE IMPOR DATA SISWA - HAOYOU EDUCATOR', 'title'],
+            ['', null],
+            ['CARA PENGISIAN', 'h'],
+            ["1. Isi sheet 'Data Siswa'. Satu baris = satu enrollment (satu program yang diikuti siswa).", null],
+            ['2. Siswa yang ikut lebih dari satu program: buat beberapa baris dengan username yang SAMA. Akun dibuat satu kali saja.', null],
+            ['3. Kolom berheader MERAH (*) wajib diisi. Kolom biru opsional.', null],
+            ['4. Kolom bertanda dropdown WAJIB dipilih dari daftar (jenis_program, program, program_paket, level_saat_ini, status, payment_scheme, gender). Isi tidak boleh diketik bebas.', null],
+            ['5. program_paket berisi semua paket. Jenis Reguler: pilih paket Reguler milik program yang dipilih (kolom program wajib diisi). Jenis Private: pilih paket Private. Paket yang tidak cocok ditolak saat impor.', null],
+            ['6. level_saat_ini berformat "Kategori - Level" (contoh: Hudie - 1B, HSK Class - HSK 1). Kolom program wajib terisi bila level diisi.', null],
+            ['7. Tanggal ditulis YYYY-MM-DD (contoh 2026-03-15). Kolom phone / parent_phone berformat teks agar angka 0 di depan tidak hilang.', null],
+            ["8. Perhatikan kolom 'cek_baris' di ujung kanan: semua baris sebaiknya 'OK' sebelum diunggah. Kolom ini hanya pembantu dan tidak dibaca saat impor.", null],
+            ['', null],
+            ['ATURAN STATUS (HANYA 2 STATUS ENROLLMENT)', 'h'],
+            ['Siswa MASIH BERJALAN  ->  status_enrollment = Waiting Class, last_class_date dikosongkan, status_siswa = Active.', null],
+            ['Siswa SUDAH SELESAI  ->  status_enrollment = Completed, last_class_date WAJIB diisi, status_siswa = Inactive (atau Graduated bila lulus).', null],
+            ['Bila siswa punya satu program berjalan dan satu program selesai, status_siswa = Active di semua barisnya.', null],
+            ['Impor TIDAK membuat kelas / jadwal (class_id selalu kosong). Status Active dan Cancelled tidak tersedia pada impor.', null],
+            ['', null],
+            ['SETELAH IMPOR', 'h'],
+            ["- Siswa 'Waiting Class' muncul sebagai menunggu kelas. Admin membuat kelas (guru + jadwal) lalu meng-assign siswa dari halaman Siswa.", null],
+            ["- Siswa 'Completed' hanya tersimpan sebagai riwayat.", null],
+            ['- Password kosong = memakai password default dari pengaturan server (di-hash otomatis). Jangan menulis hash sendiri.', null],
+            ['- Username dipakai sebagai kunci. Username SUDAH ADA = data siswa DIPERBARUI sesuai isi file; username BELUM ADA = siswa baru dibuat.', null],
+            ['- Enrollment dikenali dari siswa + paket + enrollment_date. Sudah ada = DIPERBARUI; belum ada = DITAMBAHKAN. Mengubah paket atau enrollment_date berarti dianggap enrollment baru.', null],
+            ['- Sel yang DIKOSONGKAN tidak menghapus / menimpa data lama; hanya sel yang terisi yang mengubah database. Password lama hanya berganti bila kolom password diisi.', null],
+            ['- Baris yang isinya sama dengan database dihitung "tidak berubah". Hasil Export boleh diedit lalu diimpor kembali.', null],
+            ["- gender, birth_date, phone ('Data Diri') dipakai membuat data calon siswa yang ditautkan ke siswa. Bila salah satu diisi, ketiganya wajib.", null],
+            ['- activity_fee_paid_at diisi bila siswa sudah pernah membayar biaya aktivitas, supaya tidak ditagih lagi.', null],
+            ['- Gunakan tombol "Periksa File" dulu untuk melihat error tanpa menyimpan apa pun.', null],
+        ];
+        foreach ($lines as $i => [$text, $style]) {
+            $c = 'A' . ($i + 1);
+            $ws->setCellValue($c, $text);
+            if ($style === 'title') {
+                $ws->getStyle($c)->getFont()->setBold(true)->setSize(14);
+            } elseif ($style === 'h') {
+                $ws->getStyle($c)->getFont()->setBold(true)->getColor()->setARGB('FFC00000');
+            }
+        }
+        $ws->getColumnDimension('A')->setWidth(150);
+    }
+
+    /** @return array<string,array> */
+    private function referenceLists(): array
+    {
+        $programs = DB::table('programs')->orderBy('id')->pluck('program_name')->all();
+
+        $reg = DB::table('program_packages')->where('is_active', 1)
+            ->orderBy('program_id')->orderBy('id')->pluck('package_name')->all();
+        $priv = DB::table('private_packages')->where('is_active', 1)
+            ->orderBy('id')->pluck('package_name')->all();
+
+        $levels = [];
+        $q = DB::table('program_levels as l')
+            ->leftJoin('program_categories as c', 'c.id', '=', 'l.category_id')
+            ->orderBy('l.program_id')->orderBy('c.sort_order')->orderBy('l.sort_order')
+            ->get(['l.level_name', 'c.category_name']);
+        foreach ($q as $l) {
+            $levels[] = $l->category_name ? $l->category_name . ' - ' . $l->level_name : $l->level_name;
+        }
+
+        return [
+            'status_siswa'      => self::STATUS_SISWA,
+            'jenis_program'     => self::JENIS_PROGRAM,
+            'status_enrollment' => self::STATUS_ENROLLMENT,
+            'payment_scheme'    => self::PAYMENT_SCHEME,
+            'gender'            => self::GENDER,
+            'program'           => $programs,
+            'level_saat_ini'    => $levels,
+            'paket_reguler'     => $reg,
+            'paket_private'     => $priv,
+            'paket_semua'       => array_merge($reg, $priv),
+        ];
+    }
+
+    private function fillRef(Spreadsheet $book, Worksheet $ws, array $ref): void
+    {
+        // urutan kolom di sheet Referensi
+        $cols = [
+            'A' => ['status_siswa', 'status_siswa'],
+            'B' => ['jenis_program', 'jenis_program'],
+            'C' => ['status_enrollment', 'status_enrollment'],
+            'D' => ['payment_scheme', 'payment_scheme'],
+            'E' => ['gender', 'gender'],
+            'F' => ['program', 'program'],
+            'G' => ['level_saat_ini', 'level_saat_ini'],
+            'H' => ['Reguler', 'paket_reguler'],
+            'I' => ['Private', 'paket_private'],
+            'J' => ['program_paket (semua)', 'paket_semua'],
+        ];
+        foreach ($cols as $letter => [$title, $key]) {
+            $ws->setCellValue($letter . '1', $title);
+            $r = 2;
+            foreach ($ref[$key] as $val) {
+                $ws->setCellValueExplicit($letter . $r, (string) $val, DataType::TYPE_STRING);
+                $r++;
+            }
+            $ws->getColumnDimension($letter)->setAutoSize(true);
+        }
+        $ws->getStyle('A1:J1')->getFont()->setBold(true);
+        $ws->getStyle('A1:J1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE5E7EB');
+    }
+
+    /** @return int baris terakhir yang diberi validasi / formula */
+    private function fillData(Worksheet $ws, array $rows, array $ref): int
+    {
+        $keys = array_keys(self::COLUMNS);
+        $col  = fn (string $k) => Coordinate::stringFromColumnIndex(array_search($k, $keys, true) + 1);
+        $last = max(1001, count($rows) + 201);
+        $checkCol = Coordinate::stringFromColumnIndex(count($keys) + 1); // cek_baris
+
+        // header
+        foreach ($keys as $i => $k) {
+            [$header, $required, $width] = self::COLUMNS[$k];
+            $c = Coordinate::stringFromColumnIndex($i + 1);
+            $ws->setCellValue($c . '1', $header);
+            $ws->getColumnDimension($c)->setWidth($width);
+            $ws->getStyle($c . '1')->getFill()->setFillType(Fill::FILL_SOLID)
+                ->getStartColor()->setARGB($required ? 'FFC00000' : 'FF2F75B5');
+        }
+        $ws->setCellValue($checkCol . '1', 'cek_baris');
+        $ws->getColumnDimension($checkCol)->setWidth(44);
+        $ws->getStyle($checkCol . '1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF6B7280');
+        $hdr = $ws->getStyle("A1:{$checkCol}1");
+        $hdr->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
+        $hdr->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
+        $ws->getRowDimension(1)->setRowHeight(24);
+        $ws->freezePane('C2');
+
+        // format kolom
+        foreach (self::DATE_KEYS as $k) {
+            $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode('yyyy-mm-dd');
+        }
+        foreach (self::TEXT_KEYS as $k) {
+            $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        }
+        foreach (self::MONEY_KEYS as $k) {
+            $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode('#,##0');
+        }
+
+        // data (export)
+        foreach ($rows as $i => $row) {
+            $r = $i + 2;
+            foreach ($keys as $ci => $k) {
+                $v = $row[$k] ?? null;
+                if ($v === null || $v === '') {
+                    continue;
+                }
+                $addr = Coordinate::stringFromColumnIndex($ci + 1) . $r;
+                if (in_array($k, self::DATE_KEYS, true)) {
+                    $ws->setCellValue($addr, XlDate::PHPToExcel(Carbon::parse($v)->startOfDay()));
+                } elseif (in_array($k, self::TEXT_KEYS, true) || in_array($k, ['nama', 'program_paket', 'catatan', 'address', 'school', 'parent_name'], true)) {
+                    $ws->setCellValueExplicit($addr, (string) $v, DataType::TYPE_STRING);
+                } else {
+                    $ws->setCellValue($addr, $v);
+                }
+            }
+        }
+
+        // formula cek_baris
+        $B = $col('username'); $A = $col('nama'); $D = $col('join_date'); $E = $col('status_siswa');
+        $F = $col('level_saat_ini'); $G = $col('jenis_program'); $H = $col('program'); $I = $col('program_paket');
+        $J = $col('enrollment_date'); $K = $col('last_class_date'); $L = $col('status_enrollment');
+        $U = $col('gender'); $V = $col('birth_date'); $W = $col('phone');
+        for ($r = 2; $r <= $last; $r++) {
+            $f = '=IF(' . $A . $r . '="","",'
+                . 'IF(OR(' . $B . $r . '="",' . $D . $r . '="",' . $J . $r . '="",' . $G . $r . '="",' . $I . $r . '="",' . $L . $r . '=""),"Kolom wajib (merah) belum lengkap",'
+                . 'IF(AND(' . $G . $r . '="Reguler",' . $H . $r . '=""),"Reguler: kolom program wajib diisi",'
+                . 'IF(AND(' . $F . $r . '<>"",' . $H . $r . '=""),"level_saat_ini butuh kolom program",'
+                . 'IF(AND(' . $L . $r . '="Waiting Class",' . $K . $r . '<>""),"Waiting Class: last_class_date harus kosong",'
+                . 'IF(AND(' . $L . $r . '="Waiting Class",' . $E . $r . '<>"",' . $E . $r . '<>"Active"),"Waiting Class: status_siswa harus Active",'
+                . 'IF(AND(' . $L . $r . '="Completed",' . $K . $r . '=""),"Completed: last_class_date wajib diisi",'
+                . 'IF(AND(' . $L . $r . '="Completed",' . $E . $r . '="Active",COUNTIFS($' . $B . '$2:$' . $B . '$' . $last . ',' . $B . $r . ',$' . $L . '$2:$' . $L . '$' . $last . ',"Waiting Class")=0),"Completed: status_siswa harus Inactive/Graduated",'
+                . 'IF(AND(COUNTA(' . $U . $r . ',' . $V . $r . ',' . $W . $r . ')>0,COUNTA(' . $U . $r . ',' . $V . $r . ',' . $W . $r . ')<3),"Data Diri: gender, birth_date, phone harus diisi semua",'
+                . '"OK")))))))))';
+            $ws->setCellValue($checkCol . $r, $f);
+        }
+
+        // dropdown
+        $range = fn (string $k) => "{$col($k)}2:{$col($k)}{$last}";
+        // Daftar pendek ditulis langsung di validasi (paling kompatibel); daftar panjang merujuk sheet Referensi.
+        $lst = function (string $key, string $letter) use ($ref): string {
+            $vals = $ref[$key];
+            $inline = implode(',', $vals);
+            if ($vals && strlen($inline) <= 240 && ! preg_match('/["]/', $inline) && substr_count($inline, ',') === count($vals) - 1) {
+                return '"' . $inline . '"';
+            }
+
+            return self::SHEET_REF . '!$' . $letter . '$2:$' . $letter . '$' . max(2, count($vals) + 1);
+        };
+
+        $this->dropdown($ws, $range('status_siswa'), $lst('status_siswa', 'A'), 'Pilih Active, Inactive atau Graduated.');
+        $this->dropdown($ws, $range('jenis_program'), $lst('jenis_program', 'B'), 'Pilih Reguler atau Private.');
+        $this->dropdown($ws, $range('status_enrollment'), $lst('status_enrollment', 'C'), 'Hanya Waiting Class atau Completed.');
+        $this->dropdown($ws, $range('payment_scheme'), $lst('payment_scheme', 'D'), 'Pilih Lunas atau Termin.');
+        $this->dropdown($ws, $range('gender'), $lst('gender', 'E'), 'Pilih Male atau Female.');
+        $this->dropdown($ws, $range('program'), $lst('program', 'F'), 'Pilih program dari daftar.');
+        $this->dropdown($ws, $range('level_saat_ini'), $lst('level_saat_ini', 'G'), 'Pilih level dari daftar (Kategori - Level).');
+        // program_paket: satu rentang biasa (Reguler + Private) agar jalan juga di Google Sheets.
+        // Kecocokan dengan jenis_program / program dicek saat impor.
+        $this->dropdown($ws, $range('program_paket'), $lst('paket_semua', 'J'), 'Pilih paket dari daftar (paket Reguler atau Private sesuai jenis_program).');
+
+        $this->numberRule($ws, $range('termin_count'), DataValidation::TYPE_WHOLE, 2, 12, 'termin_count: bilangan bulat 2-12.');
+        $this->numberRule($ws, $range('points'), DataValidation::TYPE_WHOLE, 0, 1000000, 'points: bilangan bulat >= 0.');
+        foreach (self::MONEY_KEYS as $k) {
+            $this->numberRule($ws, $range($k), DataValidation::TYPE_DECIMAL, 0, 1000000000, 'Isi angka >= 0 (tanpa Rp / titik).');
+        }
+        foreach (self::DATE_KEYS as $k) {
+            $this->numberRule($ws, $range($k), DataValidation::TYPE_DATE, 36526, 73050, 'Tulis tanggal dengan format YYYY-MM-DD.');
+        }
+
+        return $last;
+    }
+
+    private function dropdown(Worksheet $ws, string $range, string $formula, string $message): void
+    {
+        $dv = new DataValidation();
+        $dv->setType(DataValidation::TYPE_LIST);
+        $dv->setErrorStyle(DataValidation::STYLE_STOP);
+        $dv->setAllowBlank(true);
+        $dv->setShowDropDown(true); // true = panah dropdown tampil di sel
+        $dv->setShowInputMessage(true);
+        $dv->setShowErrorMessage(true);
+        $dv->setErrorTitle('Input tidak valid');
+        $dv->setError($message);
+        $dv->setFormula1($formula);
+        $ws->setDataValidation($range, $dv);
+    }
+
+    private function numberRule(Worksheet $ws, string $range, string $type, int $min, int $max, string $message): void
+    {
+        $dv = new DataValidation();
+        $dv->setType($type);
+        $dv->setOperator(DataValidation::OPERATOR_BETWEEN);
+        $dv->setErrorStyle(DataValidation::STYLE_STOP);
+        $dv->setAllowBlank(true);
+        $dv->setShowErrorMessage(true);
+        $dv->setErrorTitle('Input tidak valid');
+        $dv->setError($message);
+        $dv->setFormula1((string) $min);
+        $dv->setFormula2((string) $max);
+        $ws->setDataValidation($range, $dv);
+    }
+
+    /* ====================================================================
+     *  UTIL
+     * ==================================================================== */
+
+    /** @return array{programs:array,reg:array,priv:array,levels:array} */
+    private function loadRefs(): array
+    {
+        $programs = [];
+        foreach (DB::table('programs')->get(['id', 'program_name']) as $p) {
+            $programs[$this->norm($p->program_name)] = (int) $p->id;
+        }
+
+        $reg = [];
+        foreach (DB::table('program_packages')->where('is_active', 1)->orderBy('id')->get(['id', 'program_id', 'package_name']) as $p) {
+            $key = $this->norm($p->package_name);
+            $reg[(int) $p->program_id][$key] ??= (int) $p->id;
+        }
+
+        $priv = [];
+        foreach (DB::table('private_packages')->where('is_active', 1)->orderBy('id')->get(['id', 'package_name']) as $p) {
+            $priv[$this->norm($p->package_name)] ??= (int) $p->id;
+        }
+
+        $levels = [];
+        $q = DB::table('program_levels as l')
+            ->leftJoin('program_categories as c', 'c.id', '=', 'l.category_id')
+            ->get(['l.id', 'l.program_id', 'l.level_name', 'c.category_name']);
+        foreach ($q as $l) {
+            $label = $l->category_name ? $l->category_name . ' - ' . $l->level_name : $l->level_name;
+            $levels[$this->norm($label)] ??= ['id' => (int) $l->id, 'program_id' => (int) $l->program_id];
+        }
+
+        return compact('programs', 'reg', 'priv', 'levels');
+    }
+
+    private function headerKey($h): ?string
+    {
+        if ($h === null) {
+            return null;
+        }
+        $k = mb_strtolower(trim(str_replace('*', '', (string) $h)));
+
+        return isset(self::COLUMNS[$k]) ? $k : null;
+    }
+
+    /** Ambil nilai sel sebagai string bersih; kosong => null. */
+    private function cleanCell($v, string $key): ?string
+    {
+        if ($v === null) {
+            return null;
+        }
+        if ($v instanceof \DateTimeInterface) {
+            return $v->format('Y-m-d');
+        }
+        if (is_bool($v)) {
+            return $v ? '1' : '0';
+        }
+        if (is_float($v) || is_int($v)) {
+            // tanggal bisa berupa serial Excel; dibiarkan sebagai angka agar parseDate() yang menangani
+            $s = (floor($v) == $v && abs($v) < 1e15) ? (string) (int) $v : rtrim(rtrim(number_format($v, 6, '.', ''), '0'), '.');
+        } else {
+            $s = trim((string) $v);
+        }
+
+        return $s === '' ? null : $s;
+    }
+
+    private function norm(?string $v): string
+    {
+        return mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $v)));
+    }
+
+    private function username(?string $v): string
+    {
+        return mb_strtolower(trim((string) $v));
+    }
+
+    /** Cocokkan nilai (tanpa membedakan huruf besar/kecil) dengan daftar resmi; kembalikan ejaan resmi. */
+    private function pick(?string $v, array $allowed): ?string
+    {
+        $n = $this->norm($v);
+        foreach ($allowed as $a) {
+            if (mb_strtolower($a) === $n) {
+                return $a;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return string|null tanggal Y-m-d, atau null bila tidak valid. */
+    private function parseDate(string $s): ?string
+    {
+        if (preg_match('/^\d{5}(\.\d+)?$/', $s)) { // serial Excel (mis. 46100)
+            try {
+                $d = XlDate::excelToDateTimeObject((float) $s);
+            } catch (\Throwable) {
+                return null;
+            }
+            $out = $d->format('Y-m-d');
+        } else {
+            $out = null;
+            foreach (['Y-m-d', 'd/m/Y', 'd-m-Y', 'Y/m/d'] as $fmt) {
+                $d = DateTime::createFromFormat('!' . $fmt, $s);
+                $err = DateTime::getLastErrors();
+                if ($d && (! $err || ($err['warning_count'] === 0 && $err['error_count'] === 0))) {
+                    $out = $d->format('Y-m-d');
+                    break;
+                }
+            }
+        }
+        if (! $out) {
+            return null;
+        }
+        $year = (int) substr($out, 0, 4);
+
+        return ($year >= 2000 && $year <= 2100) ? $out : null;
+    }
+
+    /** @return float|false  angka >= 0 (kosong = 0), false bila bukan angka */
+    private function parseMoney(?string $v)
+    {
+        if ($v === null) {
+            return 0.0;
+        }
+        $s = str_ireplace(['rp', ' '], '', $v);
+        if (! is_numeric($s) || (float) $s < 0) {
+            return false;
+        }
+
+        return round((float) $s, 2);
+    }
+
+    private function enrollKey($studentId, string $type, $pkgId, string $date): string
+    {
+        return "{$studentId}|{$type}|{$pkgId}|{$date}";
+    }
+}
