@@ -193,8 +193,12 @@
                     <i class="fa-solid fa-message nav-icon" title="Template Follow Up"></i>
                     <span class="label">Template Follow Up</span>
                 </a>
-            </div>
 
+                <a href="{{ route('admin.landing.edit') }}" class="nav-item {{ request()->routeIs('admin.landing.*') ? 'active' : '' }}">
+                <i class="fa-solid fa-pen-ruler nav-icon" title="Landing Page"></i>
+                <span class="label">Landing Page</span>
+            </a>
+            </div>
         </nav>
 
         {{-- Simpan & pulihkan posisi scroll sidebar supaya tidak lompat ke atas setiap pindah halaman --}}

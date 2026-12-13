@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Program;
 use App\Models\Testimoni;
+use App\Support\Landing\LandingPage;   // BARU
 use Illuminate\Http\Request;
 
 class LandingController extends Controller
@@ -16,12 +17,10 @@ class LandingController extends Controller
         $programList = Program::orderBy('id')->get();
 
         return view('landing', [
-            'programList' => $programList,
+            'c'             => LandingPage::all(),        // BARU: isi landing dari pengaturan admin
+            'programList'   => $programList,
             'testimoniList' => [],
-            'whatsappAdmin' => config(
-                'services.whatsapp.admin_number',
-                env('ADMIN_WHATSAPP_NUMBER')
-            ),
+            'whatsappAdmin' => LandingPage::whatsapp(),   // UBAH: dari pengaturan admin
         ]);
     }
 
@@ -30,7 +29,7 @@ class LandingController extends Controller
      */
     public function konsultasiGratis()
     {
-        $nomor = env('ADMIN_WHATSAPP_NUMBER', '62895352684913');
+        $nomor = LandingPage::whatsapp();                 // UBAH
         $pesan = urlencode('Halo Admin Haoyou, saya ingin konsultasi mengenai kelas Mandarin.');
 
         return redirect()->away("https://wa.me/{$nomor}?text={$pesan}");
@@ -57,7 +56,7 @@ class LandingController extends Controller
             $wa = '62' . substr($wa, 1);
         }
 
-        $nomorAdmin = env('ADMIN_WHATSAPP_NUMBER', '62895352684913');
+        $nomorAdmin = LandingPage::whatsapp();            // UBAH
         $pesan = "Halo Admin Haoyou, saya ingin DAFTAR TRIAL GRATIS.\n"
                . "Nama: {$data['nama']}\n"
                . "No. WhatsApp: {$wa}";

@@ -28,6 +28,7 @@ class OwnerMenu
                     ['Konsultasi', 'fa-comments', '/owner/konsultasi', 'Hasil evaluasi, jadwal, dan konsultasi revisi'],
                     ['Antrean TTD', 'fa-signature', '/owner/ttd', 'Tanda tangan digital progress report & sertifikat'],
                     ['Rekap Pengajuan', 'fa-receipt', '/owner/pengajuan', 'Rekap dan persetujuan pengajuan reimburse & pembelian'],
+                    ['Landing Page', 'fa-pen-ruler', '/owner/landing-page', 'Ubah teks, foto, dan video landing page'],
                     ['Profil & Tanda Tangan', 'fa-signature', '/profil', 'Profil akun dan tanda tangan digital Owner'],
                 ],
             ],

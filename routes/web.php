@@ -68,8 +68,10 @@ use App\Http\Controllers\Admin\StudentLearningRequestController as AdminStudentL
 use App\Http\Controllers\Admin\TrainingMaterialController as AdminTrainingMaterialController;
 use App\Http\Controllers\Admin\AdminNotificationController;
 use App\Http\Controllers\Admin\FollowUpTemplateController;
+use App\Http\Controllers\Admin\LandingPageController;
 use App\Http\Controllers\Admin\FollowUpStatusController;
 use App\Http\Controllers\Admin\PoinSiswaController;
+
 
 // ===== GURU =====
 use App\Http\Controllers\Guru\NotifikasiController as GuruNotifikasiController;
@@ -986,7 +988,12 @@ Route::middleware(['auth', 'role:Owner'])
        
         Route::get('/training/{id}/stream', [OwnerTrainingMaterialController::class, 'streamVideo'])
             ->name('training.stream');
-    });
+    
+        // PENGATURAN LANDING PAGE
+        Route::get('/landing-page/{section?}', [LandingPageController::class, 'edit'])->name('landing.edit');
+        Route::put('/landing-page/{section}', [LandingPageController::class, 'update'])->name('landing.update');
+        Route::delete('/landing-page/{section}', [LandingPageController::class, 'reset'])->name('landing.reset');     
+        });
 
 /*
 |--------------------------------------------------------------------------
@@ -1031,8 +1038,7 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('convert.invoice');
         Route::post('/{candidateStudent}/followup', [CalonSiswaController::class, 'storeFollowUp'])
             ->name('followup');
-            
-    });
+ });
     
     // SISWA
     Route::prefix('siswa')->group(function () {
@@ -1441,4 +1447,9 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         ->name('follow-up-status.update');
     Route::delete('follow-up-status/{status}', [FollowUpStatusController::class, 'destroy'])
         ->name('follow-up-status.destroy');
+    
+     // PENGATURAN LANDING PAGE
+    Route::get('/landing-page/{section?}', [LandingPageController::class, 'edit'])->name('landing.edit');
+    Route::put('/landing-page/{section}', [LandingPageController::class, 'update'])->name('landing.update');
+    Route::delete('/landing-page/{section}', [LandingPageController::class, 'reset'])->name('landing.reset');
 });
