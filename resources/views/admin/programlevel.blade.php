@@ -24,6 +24,14 @@
         </div>
     </div>
 
+    @if ($errors->any())
+        <div class="alert-error">
+            Perubahan belum tersimpan:
+            @foreach ($errors->all() as $error)
+                <div>{{ $error }}</div>
+            @endforeach
+        </div>
+    @endif
     @if (session('success'))
         <div class="alert-success">{{ session('success') }}</div>
     @endif
@@ -386,7 +394,7 @@
                             <div class="form-field">
                                 <label>Jumlah Termin</label>
                                 <input type="number" name="installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
-                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
+                                <small>Jatuh tempo setiap durasi kelas ÷ jumlah termin (bulan).</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
@@ -394,6 +402,11 @@
                                     Paket aktif (bisa dipilih calon siswa)
                                 </label>
                             </div>
+                            <div class="form-field">
+                                <label>Kelompok Gabungan</label>
+                                <input type="text" name="gabungan_kelompok" maxlength="50" placeholder="mis. DA-MMMB (kosongkan jika tidak digabung)">
+                                <small>Paket dalam kelompok yang sama digabung dalam satu invoice dan pembayaran.</small>
+                            </div>                            
                         </div>
                     </div>
                 </div>
@@ -487,13 +500,18 @@
                             <div class="form-field">
                                 <label>Jumlah Termin</label>
                                 <input type="number" name="installment_count" id="edit_installment_count" min="2" max="10" placeholder="Kosongkan jika hanya lunas">
-                                <small>Berapa kali pembayaran biaya les dicicil. Pembayaran jatuh tempo tiap (durasi kelas &divide; jumlah termin) bulan. Contoh: kelas 6 bulan, 2 termin = bayar tiap 3 bulan. Jumlah termin harus membagi habis durasi.</small>
+                                <small>Jatuh tempo setiap durasi kelas ÷ jumlah termin (bulan).</small>
                             </div>
                             <div class="form-field">
                                 <label class="form-checkbox">
                                     <input type="checkbox" name="is_active" id="edit_is_active" value="1">
                                     Paket aktif (bisa dipilih calon siswa)
                                 </label>
+                            </div>
+                            <div class="form-field">
+                                <label>Kelompok Gabungan</label>
+                                <input type="text" name="gabungan_kelompok" id="edit_gabungan_kelompok" maxlength="50" placeholder="mis. DA-MMMB (kosongkan jika tidak digabung)">
+                                <small>Paket dalam kelompok yang sama digabung dalam satu invoice dan pembayaran.</small>
                             </div>
                         </div>
                     </div>
@@ -765,6 +783,7 @@
                 document.getElementById('edit_price').value = data.price ?? '';
                 document.getElementById('edit_installment_price').value = data.installment_price ?? '';
                 document.getElementById('edit_installment_count').value = data.installment_count ?? '';
+                document.getElementById('edit_gabungan_kelompok').value = data.gabungan_kelompok ?? '';
                 document.getElementById('edit_is_active').checked = !!data.is_active;
                 document.getElementById('edit_program_id').value = data.program_id ?? '';
 

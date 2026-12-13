@@ -33,6 +33,7 @@
                 'start_time' => substr($s->start_time, 0, 5),
                 'end_time'   => substr($s->end_time, 0, 5),
                 'room'       => $s->room,
+                'focus'      => $s->focus,
             ])->values(),
         ];
     @endphp
@@ -240,19 +241,12 @@
                         <div class="form-field full">
                             <label>Guru Pengampu</label>
                             <div class="teacher-readonly">
-                                @if ($kelas->teacher_id)
-                                    <b>{{ $kelas->teacher?->name }}</b>
-                                    @if ($kelas->teacher_response === 'Pending')
-                                    @elseif ($kelas->teacher_response === 'Rejected')
-                                        <span class="offer-chip">Ditolak guru</span>
-                                    @endif
-                                @else
-                                    <span style="color:#6b7280;">Belum ada guru</span>
-                                @endif
+                                @foreach ($kelas->schedules->whereNull('effective_until') as $sc)
+                                    <div>{{ $sc->day }}: {{ $sc->teacher?->name ?? 'Belum ada guru' }}</div>
+                                @endforeach
                             </div>
                             <span class="form-hint">
-                                Terisi otomatis setelah guru menerima. Untuk menetapkan atau mengganti guru,
-                                gunakan bagian "{{ $kelas->teacher_id ? 'Ganti Guru' : 'Ajukan ke Guru' }}" di bawah.
+                                Terisi otomatis setelah guru menerima. Jadwal yang masih kosong bisa diajukan di bawah.
                             </span>
                         </div>
                     </div>
@@ -383,11 +377,125 @@
         }
     @endphp
 
+    @php
+        $offerRows  = \App\Models\ClassTeacherOffer::where('class_id', $kelas->id)->latest('updated_at')->get();
+        $offerNames = \App\Models\Teacher::whereIn('id', $offerRows->pluck('teacher_id'))->pluck('name', 'id');
+        $offerBadge = ['Pending' => 'badge-pending', 'Accepted' => 'badge-completed'];
+    @endphp
+
+    {{-- ========================= SUDAH DIAJUKAN KE ========================= --}}
+    <div class="kelas-form-card kelas-edit-card">
+        <div class="form-section">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                <div class="form-section-title" style="margin:0;"><i class="fa-solid fa-paper-plane"></i> Sudah Diajukan ke</div>
+                <button type="button" class="btn btn-primary" onclick="openOfferModal()"
+                        @disabled($openSchedules->isEmpty())
+                        @style(['opacity:.5;cursor:not-allowed' => $openSchedules->isEmpty()])>
+                    <i class="fa-solid fa-user-plus"></i> Ajukan ke Guru Lain
+                </button>
+            </div>
+
+            @if ($openSchedules->isEmpty())
+                <p class="form-hint">Semua jadwal sudah memiliki guru.</p>
+            @endif
+
+            <div class="sd-scroll">
+                <table style="width:100%;text-align:left;">
+                    <thead>
+                        <tr><th>Guru</th><th>Hari</th><th>Status</th><th>Alasan</th></tr>
+                    </thead>
+                    <tbody>
+                        @forelse ($offerRows as $o)
+                            @php $hari = $kelas->schedules->firstWhere('id', $o->class_schedule_id); @endphp
+                            <tr>
+                                <td><span class="cand-name">{{ $offerNames[$o->teacher_id] ?? '-' }}</span></td>
+                                <td>{{ $o->class_schedule_id ? ($hari?->day ?? 'Jadwal lama') : 'Semua hari' }}</td>
+                                <td><span class="badge {{ $offerBadge[$o->status] ?? '' }}">{{ $offerStatusLabel[$o->status] ?? $o->status }}</span></td>
+                                <td>{{ $o->response_note ?? '-' }}</td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="4"><span class="x-muted">Belum diajukan ke guru mana pun.</span></td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    {{-- Modal: pilih guru untuk diajukan --}}
+    <div id="offerModal" class="dk-modal" hidden>
+        <div class="dk-box" role="dialog" aria-modal="true" aria-labelledby="offerTitle"
+             style="max-width:640px;max-height:90vh;overflow-y:auto;">
+            <h3 id="offerTitle">Ajukan ke Guru</h3>
+
+            <div class="form-field full" style="margin:0 0 12px;">
+                <label>Pengajuan di bawah ini untuk hari</label>
+                <select onchange="location.href = (this.value ? '?jadwal=' + this.value : location.pathname) + '#ajukan'">
+                    @if ($openSchedules->count() === $kelas->schedules->whereNull('effective_until')->count())
+                        <option value="">Semua hari (1 guru)</option>
+                    @endif
+                    @foreach ($openSchedules as $sc)
+                        <option value="{{ $sc->id }}" @selected($offerScheduleId == $sc->id)>
+                            {{ $sc->day }} {{ substr($sc->start_time, 0, 5) }}
+                        </option>
+                    @endforeach
+                </select>
+            </div>
+
+            @foreach ($offerGroups as $group)
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                    <strong>{{ $group['title'] }} @if ($group['count']) ({{ $group['count'] }}) @endif</strong>
+                    @if ($group['mode'])
+                        <button type="button" class="btn btn-secondary" onclick="submitOffer('{{ $group['mode'] }}')">{{ $group['label'] }}</button>
+                    @endif
+                </div>
+                @if ($group['empty'])
+                    <p class="form-hint" style="margin-bottom:8px;">{{ $group['empty'] }}</p>
+                @endif
+                @foreach ($group['list'] as $t)
+                    <label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid #f3f4f6;">
+                        <input type="checkbox" class="offer-pick" value="{{ $t->id }}" @disabled($t->status === 'Pending')>
+                        <span>{{ $t->name }}</span>
+                        <small style="color:#6b7280;">
+                            {{ $t->reason }}
+                            @if ($t->status) &middot; {{ $offerStatusLabel[$t->status] ?? $t->status }} @endif
+                        </small>
+                    </label>
+                @endforeach
+            @endforeach
+
+            <div class="dk-actions" style="margin-top:16px;">
+                <button type="button" class="btn btn-secondary" onclick="closeOfferModal()">Batal</button>
+                <button type="button" class="btn btn-primary" onclick="submitPicked()">
+                    <i class="fa-solid fa-paper-plane"></i> Ajukan ke yang Dicentang
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function openOfferModal()  { document.getElementById('offerModal').hidden = false; }
+        function closeOfferModal() { document.getElementById('offerModal').hidden = true; }
+
+        function submitPicked() {
+            const ids = [...document.querySelectorAll('.offer-pick:checked')].map(c => c.value);
+            ids.length ? submitOffer('selected', ids) : alert('Centang minimal satu guru.');
+        }
+
+        document.getElementById('offerModal').addEventListener('click', e => {
+            if (e.target.id === 'offerModal') closeOfferModal();
+        });
+
+        // Setelah ganti hari, halaman reload dan popup terbuka lagi
+        if (location.hash === '#ajukan' && @json($openSchedules->isNotEmpty())) openOfferModal();
+    </script>
+
     {{-- Form tersembunyi untuk tombol Ajukan (terpisah dari form Edit Kelas) --}}
     <form id="offerForm" method="POST" action="{{ route('admin.kelas.offer.store', $kelas->id) }}" style="display:none;">
         @csrf
         <input type="hidden" name="mode" id="offer_mode">
         <div id="offer_ids"></div>
+        <input type="hidden" name="class_schedule_id" value="{{ $offerScheduleId }}">
     </form>
 
     {{-- Form tersembunyi untuk tombol Hapus Kelas (terpisah dari form Edit Kelas) --}}
@@ -487,6 +595,7 @@
 @endsection
 
 @push('scripts')
+<datalist id="focus_options"><option value="Membaca"><option value="Menulis"><option value="Mendengarkan"><option value="Berbicara"></datalist>
 <script>
     /* Alasan kelas belum bisa dihapus (null = boleh dihapus); diperbarui saat siswa dikeluarkan */
     let deleteBlockerReason = @json($deleteBlocker);
@@ -952,6 +1061,20 @@ const MEETING_PLATFORMS = {
             if (values.end_time) {
                 row.querySelector('input[name$="[end_time]"]').value = values.end_time;
             }
+
+            @if (\Illuminate\Support\Str::contains($kelas->programPackage?->program?->program_name ?? '', 'daily activity', true))
+                const focus = document.createElement('div');
+                focus.className = 'form-field focus-field';
+                focus.style.cssText = 'grid-column:1/-1; flex:0 0 100%;';
+                focus.innerHTML = `<label>Fokus Pembelajaran</label>
+                    <input type="text" name="${values.id ? `focus[${values.id}]` : `schedules[${i}][focus]`}" list="focus_options" maxlength="100">`;
+                const focusInput = focus.querySelector('input');
+                focusInput.value = values.focus || '';
+                row.style.flexWrap = 'wrap';
+                row.appendChild(focus);
+                // tetap bisa diisi walau hari/jam dikunci
+                setTimeout(() => focusInput.disabled = false);
+            @endif
 
             // Setiap perubahan jadwal -> hitung ulang guru yang tersedia
             row.addEventListener('input', () => refreshTeacherAvailability(prefix));

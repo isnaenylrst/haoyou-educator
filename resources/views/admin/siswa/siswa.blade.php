@@ -19,6 +19,14 @@
         /* Ikon kolom Aksi: selalu 1 baris, tepat di tengah sejajar tulisan "Aksi" (kolom melebar mengikuti jumlah ikon) */
         .row-actions { display:flex; align-items:center; justify-content:center; flex-wrap:nowrap; gap:6px;
                        width:max-content; margin:0 auto; }
+        .import-report { margin:0 0 16px; padding:14px 16px; border-radius:12px; border:1px solid #e5e7eb; background:#fff; }
+        .import-report.ok  { border-color:#bbf7d0; background:#f0fdf4; }
+        .import-report.err { border-color:#fecaca; background:#fef2f2; }
+        .import-report h4 { margin:0 0 6px; font-size:15px; }
+        .import-report ul.sum { margin:0; padding-left:18px; font-size:13px; color:#374151; }
+        .import-errors { margin-top:10px; max-height:240px; overflow:auto; border-top:1px dashed #e5e7eb; padding-top:8px; font-size:13px; }
+        .import-errors div { padding:3px 0; }
+        .import-errors b { color:#b91c1c; }        
     </style>
 @endpush
 
@@ -32,13 +40,31 @@
                 Kelola data siswa aktif, kelas, dan jadwal pembelajaran dengan mudah dan terorganisir.
             </p>
         </div>
-        @if (session('success'))
-        <div class="sd-alert ok">{{ session('success') }}</div>
-        @endif
-        @if (session('error'))
-            <div class="sd-alert err">{{ session('error') }}</div>
-        @endif
+
+        <div class="dashboard-header-actions">
+            <a href="{{ route('admin.siswa.import.template') }}" class="btn btn-secondary" title="Unduh template kosong (dengan dropdown)">
+                <i class="fa-solid fa-file-arrow-down"></i>
+                Template
+            </a>
+
+            <a href="{{ route('admin.siswa.export', request()->only('status')) }}" class="btn btn-secondary" title="Export data siswa ke Excel">
+                <i class="fa-solid fa-file-export"></i>
+                Export
+            </a>
+
+            <button type="button" class="btn btn-primary" onclick="openImportModal()">
+                <i class="fa-solid fa-file-import"></i>
+                Import
+            </button>
+        </div>
     </div>
+
+    @if (session('success'))
+        <div class="sd-alert ok">{{ session('success') }}</div>
+    @endif
+    @if (session('error'))
+        <div class="sd-alert err">{{ session('error') }}</div>
+    @endif
 
     {{-- ========================= STATISTIK ========================= --}}
     @php
@@ -49,6 +75,45 @@
         ));
         $isBaru = request()->boolean('baru');
     @endphp
+
+    @if ($errors->has('file') || $errors->has('mode'))
+        <div class="import-report err">
+            <h4>Impor tidak dijalankan</h4>
+            <div>{{ $errors->first('file') ?: $errors->first('mode') }}</div>
+        </div>
+    @endif
+
+    @if ($r = session('import_report'))
+        @php $isCheck = ($r['mode'] ?? '') === 'check'; @endphp
+        <div class="import-report {{ ! empty($r['fatal']) || ($r['error_count'] ?? 0) > 0 ? 'err' : 'ok' }}">
+            @if (! empty($r['fatal']))
+                <h4>File tidak bisa diproses</h4>
+                <div>{{ $r['fatal'] }}</div>
+            @else
+                <h4>{{ $isCheck ? 'Hasil pemeriksaan (belum ada data yang disimpan)' : 'Impor selesai' }}</h4>
+                <ul class="sum">
+                    <li>Baris dibaca: <b>{{ $r['total'] }}</b></li>
+                    <li>{{ $isCheck ? 'Akan ditambahkan' : 'Ditambahkan' }}: <b>{{ $r['new_enrollments'] }}</b> enrollment
+                        ({{ $r['new_students'] }} siswa baru)</li>
+                    <li>{{ $isCheck ? 'Akan diperbarui' : 'Diperbarui' }}: <b>{{ $r['updated_enrollments'] ?? 0 }}</b> enrollment,
+                        <b>{{ $r['updated_students'] ?? 0 }}</b> data siswa</li>
+                    <li>Tidak berubah / baris kembar di file: <b>{{ $r['skipped'] }}</b></li>
+                    <li>Error: <b>{{ $r['error_count'] }}</b>{{ $r['error_count'] > 0 ? ' (baris ini tidak diimpor, perbaiki lalu unggah ulang file yang sama)' : '' }}</li>
+                </ul>
+
+                @if (! empty($r['errors']))
+                    <div class="import-errors">
+                        @foreach ($r['errors'] as $err)
+                            <div><b>Baris {{ $err['row'] }}</b>{{ $err['username'] ? ' (' . $err['username'] . ')' : '' }}: {{ $err['message'] }}</div>
+                        @endforeach
+                        @if ($r['error_count'] > count($r['errors']))
+                            <div>... dan {{ $r['error_count'] - count($r['errors']) }} error lainnya.</div>
+                        @endif
+                    </div>
+                @endif
+            @endif
+        </div>
+    @endif    
 
     <div class="stat-row">
         <a class="stat-card c-green {{ request('status') === 'Active' ? 'is-active' : '' }}"
@@ -152,7 +217,7 @@
                     <th style="text-align: center;">Status</th>
                     <th style="text-align: center;">Poin</th>
                     <th style="text-align: center;">Follow Up</th>
-                    <th style="text-align: left;">Catatan</th>
+                    <th style="text-align: center;">Catatan</th>
                     <th width="170" style="text-align: center;">Aksi</th>
                 </tr>
             </thead>
@@ -206,7 +271,8 @@
                             $category    = $priv
                                 ? 'Private'
                                 : ($pkg?->category?->category_name
-                                    ?? ($e->id === $activeEnrollment?->id ? $student->currentLevel?->category?->category_name : null)
+                                    // Paket Daily Activity tidak punya kategori sendiri: pakai kategori level siswa untuk semua barisnya
+                                    ?? ($programName === 'Daily Activity' ? $student->currentLevel?->category?->category_name : null)
                                     ?? $programName);
 
                             $badge = match ($programName) {
@@ -219,6 +285,9 @@
                             $classId = $e->class_id;
 
                             return [
+                                'id'       => $e->id,
+                                'enrollment' => $e,
+                                'outstanding' => (bool) $e->has_outstanding,
                                 'waiting'  => $e->status === 'Waiting Class',
                                 'kelas'    => $priv ? ($e->privatePackage->package_name ?? 'Private') : ($e->class?->class_name ?? '-'),
                                 'category' => $category,
@@ -243,15 +312,12 @@
 
                         <td>
                             <div class="name-cell">
-                                <div class="avatar-sm">
-                                    {{ strtoupper(substr($student->name, 0, 1)) }}
-                                </div>
                                 <div style="min-width:0;max-width:230px;">
                                     @forelse ($lines as $line)
                                         {{-- Satu baris per program; baris pertama memuat nama siswa --}}
                                         <div style="height:48px;display:flex;flex-direction:column;justify-content:center;min-width:0;{{ $loop->index > 0 ? $lineBorder : '' }}">
                                             @if ($loop->first)
-                                                <div class="cand-name">{{ $student->name }}</div>
+                                                <div class="cand-name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{{ $student->name }}">{{ $student->name }}</div>
                                             @endif
                                             <div class="cand-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
                                                  title="{{ $line['waiting'] ? 'Menunggu Kelas' : $line['kelas'] }}">
@@ -320,164 +386,144 @@
                             @endforelse
                         </td>
 
+                        {{-- Status (satu baris per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @php
-                                $statusClass = match ($student->status) {
-                                    'Active' => 'badge-completed',
-                                    'Inactive' => 'badge-hot',
-                                    'Graduated' => 'badge-cold',
-                                    default => '',
-                                };
-                                $statusLabel = match ($student->status) {
-                                    'Active' => 'Aktif',
-                                    'Inactive' => 'Cuti',
-                                    'Graduated' => 'Lulus',
-                                    default => $student->status,
-                                };
-                            @endphp
-                            <span class="badge {{ $statusClass }}">
-                                <span class="badge-dot"></span>
-                                {{ $statusLabel }}
-                            </span>
+                            @forelse ($lines as $line)
+                                @php
+                                    $e   = $line['enrollment'];
+                                    $end = $e->class?->end_date ? \Illuminate\Support\Carbon::parse($e->class->end_date) : null;
+                                    $done = $e->status === 'Completed' || in_array($e->class?->status, ['Completed', 'Closed'], true);
+
+                                    // Status manual siswa (Cuti/Lulus) tetap diutamakan; selebihnya mengikuti kelas program ini
+                                    [$statusLabel, $statusClass] = match (true) {
+                                        $student->status === 'Graduated' => ['Lulus', 'badge-cold'],
+                                        $student->status === 'Inactive'  => ['Cuti', 'badge-hot'],
+                                        $done && $end && $end->lt(today()->subDays(30)) => ['Lulus', 'badge-cold'],
+                                        $done   => ['Cuti', 'badge-hot'],
+                                        default => ['Aktif', 'badge-completed'],
+                                    };
+                                @endphp
+                                <div style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    <span class="badge {{ $statusClass }}"><span class="badge-dot"></span>{{ $statusLabel }}</span>
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">{{ $student->points }}</td>
 
-                        {{-- Follow Up lanjut program --}}
-                        @php
-                            $latestEnrollmentId = $latestEnrollmentIds[$student->id] ?? null;
-                            $fu = $latestEnrollmentId ? ($followUps[$latestEnrollmentId] ?? null) : null;
-
-                            // Data untuk pesan WhatsApp di modal follow up
-                            $latestEnr     = $latestEnrollmentId ? $student->enrollments->firstWhere('id', $latestEnrollmentId) : null;
-                            $waProgram     = trim((string) ($latestEnr?->class?->class_name ?? $kelasAktifLabel));
-                            $waProgram     = $waProgram === '-' ? '' : $waProgram;
-                            $waEndDate     = $latestEnr?->class?->end_date
-                                ? \Illuminate\Support\Carbon::parse($latestEnr->class->end_date)->translatedFormat('d M Y')
-                                : '';
-                            $waPhone       = $student->user?->phone ?? $student->candidateStudent?->phone ?? '';
-                            $waParentPhone = $student->candidateStudent?->parent_phone ?? '';
-                            // Warna badge diatur admin di halaman Template Follow Up
-                            $fuBadge = $fu ? ($followUpStatusColors[$fu->status] ?? 'badge-pending') : '';
-                        @endphp
-                        <td class="fu-cell" style="text-align: center; vertical-align: middle;"
-                            @if ($latestEnrollmentId)
-                                data-url="{{ route('admin.siswa.followup', $student) }}"
-                                data-name="{{ $student->name }}"
-                                data-status="{{ $fu?->status }}"
-                                data-program="{{ $waProgram }}"
-                                data-end-date="{{ $waEndDate }}"
-                                data-phone="{{ $waPhone }}"
-                                data-parent-phone="{{ $waParentPhone }}"
-                                onclick="openFollowUpModal(this)"
-                                title="Klik untuk mencatat follow up lanjut program"
-                            @endif>
-                            @if ($fu)
-                                <span class="badge {{ $fuBadge }}">
-                                    <span class="badge-dot"></span>
-                                    {{ $fu->status }}
-                                </span>
-                                <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
-                            @elseif ($latestEnrollmentId)
-                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
-                            @else
-                                <span class="cand-sub">-</span>
-                            @endif
-                        </td>
-
-                        {{-- Catatan Admin --}}
-                        @php $adminNote = trim($student->admin_note ?? ''); @endphp
-                        <td class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
-                            style="vertical-align: middle;"
-                            data-url="{{ route('admin.siswa.note', $student) }}"
-                            data-name="{{ $student->name }}"
-                            data-note="{{ $adminNote }}"
-                            onclick="openNoteModal(this)"
-                            title="Klik untuk menulis / mengubah catatan">
-                            @if ($adminNote !== '')
-                                {{ $adminNote }}
-                            @else
-                                <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
-                            @endif
-                        </td>
-
-                        {{-- Action --}}
+                        {{-- Follow Up (per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @php
-                                $hasOutstanding = (bool) ($student->has_outstanding ?? false);
+                            @forelse ($lines as $line)
+                                @php
+                                    $e  = $line['enrollment'];
+                                    $fu = $followUps[$e->id] ?? null;
+                                @endphp
+                                <div class="fu-cell" style="{{ $lineStyle }}flex-direction:column;gap:0;cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
+                                     data-url="{{ route('admin.siswa.followup', [$student, 'enrollment' => $e->id]) }}"
+                                     data-name="{{ $student->name }}"
+                                     data-status="{{ $fu?->status }}"
+                                     data-program="{{ $e->class?->class_name ?? $line['category'] }}"
+                                     data-end-date="{{ $e->class?->end_date ? \Illuminate\Support\Carbon::parse($e->class->end_date)->translatedFormat('d M Y') : '' }}"
+                                     data-phone="{{ $student->user?->phone ?? $student->candidateStudent?->phone }}"
+                                     data-parent-phone="{{ $student->candidateStudent?->parent_phone }}"
+                                     onclick="openFollowUpModal(this)" title="Follow up {{ $line['category'] }}">
+                                    @if ($fu)
+                                        <span class="badge {{ $followUpStatusColors[$fu->status] ?? 'badge-pending' }}">{{ $fu->status }}</span>
+                                        <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
+                                    @else
+                                        <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                                    @endif
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
+                        </td>
 
-                                // Kelas pengganti hanya untuk siswa aktif yang sedang punya kelas berjalan
-                                $classStatus = $activeEnrollment?->class?->status;
-                                $canReplace  = $student->status === 'Active'
-                                    && $activeEnrollment
-                                    && ! $isWaitingClass
-                                    && $activeEnrollment->class_id
-                                    && in_array($classStatus, ['Open', 'Running'], true);
+                        {{-- Catatan Admin (per program) --}}
+                        <td style="vertical-align: middle;">
+                            @forelse ($lines as $line)
+                                @php $adminNote = trim($line['enrollment']->admin_note ?? ''); @endphp
+                                <div class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
+                                     style="{{ $lineStyle }}cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
+                                     data-url="{{ route('admin.siswa.note', [$student, 'enrollment' => $line['id']]) }}"
+                                     data-name="{{ $student->name }}"
+                                     data-note="{{ $adminNote }}"
+                                     onclick="openNoteModal(this)" title="{{ $adminNote ?: 'Tulis catatan' }}">
+                                    @if ($adminNote !== '')
+                                        <span style="max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">{{ $adminNote }}</span>
+                                    @else
+                                        <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                                    @endif
+                                </div>
+                            @empty
+                                <span class="cand-sub">-</span>
+                            @endforelse
+                        </td>
 
-                                $replaceHint = $canReplace
-                                    ? 'Tambah Kelas Pengganti'
-                                    : match (true) {
-                                        ! $activeEnrollment           => 'Kelas pengganti tidak tersedia: siswa tidak sedang mengikuti kelas',
-                                        $isWaitingClass               => 'Kelas pengganti tidak tersedia: siswa masih menunggu kelas',
-                                        $student->status !== 'Active' => 'Kelas pengganti tidak tersedia: siswa tidak aktif',
-                                        default                       => 'Kelas pengganti tidak tersedia: kelas sudah selesai',
-                                    };
-
-                                // Tambah Program mengikuti syarat yang sama dengan Kelas Pengganti
-                                $addHint = $canReplace
-                                    ? 'Tambah Program (diikuti bersamaan)'
-                                    : str_replace('Kelas pengganti tidak tersedia', 'Tambah program tidak tersedia', $replaceHint);
-                            @endphp
-
-                            <div class="row-actions">
-                                {{-- 1. Detail & Edit --}}
-                                <a class="icon-btn hv hv-edit" title="Detail & Edit"
-                                   href="{{ route('admin.siswa.detail', $student) }}">
-                                    <i class="fa-regular fa-pen-to-square"></i>
-                                </a>
-
-                                {{-- 2. Kelas Pengganti --}}
-                                @if ($canReplace)
-                                    <a class="icon-btn hv hv-replace" title="{{ $replaceHint }}"
-                                       href="{{ route('admin.siswa.replacement', $student) }}">
-                                        <i class="fa-solid fa-calendar-plus"></i>
+                        {{-- Aksi (satu set tombol per program) --}}
+                        <td style="text-align: center; vertical-align: middle;">
+                            @forelse ($lines as $line)
+                                @php
+                                    $canReplace = $student->status === 'Active' && ! $line['waiting']
+                                        && in_array($line['enrollment']->class?->status, ['Open', 'Running'], true);
+                                    $q = [$student, 'enrollment' => $line['id']];
+                                @endphp
+                                <div class="row-actions" style="{{ $lineStyle }}{{ $loop->index > 0 ? $lineBorder : '' }}">
+                                    <a class="icon-btn hv hv-edit" title="Detail & Edit" href="{{ route('admin.siswa.detail', $student) }}">
+                                        <i class="fa-regular fa-pen-to-square"></i>
                                     </a>
-                                @else
-                                    <button type="button" class="icon-btn is-disabled" disabled title="{{ $replaceHint }}">
-                                        <i class="fa-solid fa-calendar-plus"></i>
-                                    </button>
-                                @endif
 
-                                {{-- 3. Assign Kelas / Lanjutkan Pembayaran / Lanjut Program --}}
-                                @if ($isWaitingClass)
-                                    <button type="button" class="icon-btn hv hv-assign" title="Assign Kelas"
-                                            onclick="openAssignClassModal({{ $activeEnrollment->id }})">
-                                        <i class="fa-solid fa-chalkboard-user"></i>
-                                    </button>
-                                @elseif ($hasOutstanding)
-                                    <a class="icon-btn hv hv-pay" title="Lanjutkan Pembayaran"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}">
-                                        <i class="fa-solid fa-money-bill-wave"></i>
+                                    @if ($canReplace)
+                                        <a class="icon-btn hv hv-replace" title="Tambah Kelas Pengganti" href="{{ route('admin.siswa.replacement', $q) }}">
+                                            <i class="fa-solid fa-calendar-plus"></i>
+                                        </a>
+                                    @else
+                                        <button type="button" class="icon-btn is-disabled" disabled title="Kelas pengganti tidak tersedia">
+                                            <i class="fa-solid fa-calendar-plus"></i>
+                                        </button>
+                                    @endif
+
+                                    @if ($line['waiting'])
+                                        <button type="button" class="icon-btn hv hv-assign" title="Assign Kelas"
+                                                onclick="openAssignClassModal({{ $line['id'] }})">
+                                            <i class="fa-solid fa-chalkboard-user"></i>
+                                        </button>
+                                    @elseif ($line['outstanding'])
+                                        {{-- Pembayaran hanya lewat menu Pembayaran --}}
+                                        <button type="button" class="icon-btn is-disabled" disabled
+                                                title="Masih ada tagihan. Selesaikan pembayaran di menu Pembayaran dulu.">
+                                            <i class="fa-solid fa-forward"></i>
+                                        </button>
+                                    @else
+                                        <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya"
+                                           href="{{ route('admin.siswa.continue.program', $q) }}">
+                                            <i class="fa-solid fa-forward"></i>
+                                        </a>
+                                    @endif
+
+                                    @if ($canReplace)
+                                        <a class="icon-btn hv hv-add" title="Tambah Program"
+                                           href="{{ route('admin.siswa.continue.program', $q + ['tambah' => 1]) }}">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </a>
+                                    @else
+                                        <button type="button" class="icon-btn is-disabled" disabled title="Tambah program tidak tersedia">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </button>
+                                    @endif
+                                </div>
+                            @empty
+                                <div class="row-actions">
+                                    <a class="icon-btn hv hv-edit" title="Detail & Edit" href="{{ route('admin.siswa.detail', $student) }}">
+                                        <i class="fa-regular fa-pen-to-square"></i>
                                     </a>
-                                @else
-                                    <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}">
+                                    <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya" href="{{ route('admin.siswa.continue.program', $student) }}">
                                         <i class="fa-solid fa-forward"></i>
                                     </a>
-                                @endif
-
-                                {{-- 4. Tambah Program (diikuti bersamaan dengan program yang sedang berjalan) --}}
-                                @if ($canReplace)
-                                    <a class="icon-btn hv hv-add" title="{{ $addHint }}"
-                                       href="{{ route('admin.siswa.continue.program', $student) }}?tambah=1">
-                                        <i class="fa-solid fa-layer-group"></i>
-                                    </a>
-                                @else
-                                    <button type="button" class="icon-btn is-disabled" disabled title="{{ $addHint }}">
-                                        <i class="fa-solid fa-layer-group"></i>
-                                    </button>
-                                @endif
-                            </div>
+                                </div>
+                            @endforelse
                         </td>
                     </tr>
                 @empty
@@ -735,12 +781,77 @@
     </div>
 </div>
 
+{{-- ========================= MODAL IMPORT SISWA ========================= --}}
+<div class="modal-overlay" id="importModalOverlay">
+    <div class="modal">
+        <form id="importForm" method="POST" action="{{ route('admin.siswa.import') }}" enctype="multipart/form-data">
+            @csrf
+
+            <div class="modal-head">
+                <div>
+                    <div class="modal-title">Import Data Siswa</div>
+                    <div class="modal-sub">Satu baris = satu program yang diikuti siswa</div>
+                </div>
+                <button type="button" class="modal-close" onclick="closeImportModal()" aria-label="Tutup">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="form-section">
+                    <div class="form-field full">
+                        <label for="import_file">File Excel (.xlsx) *</label>
+                        <input type="file" name="file" id="import_file" accept=".xlsx" required>
+                        <small style="color:#6b7280;">
+                            Gunakan template dari tombol <b>Template</b>. Nama program, paket, dan level harus sama dengan
+                            data sistem (pilih dari dropdown). Yang tidak cocok akan ditolak, tidak membuat paket baru.
+                        </small>
+                    </div>
+                </div>
+
+                <div class="form-section" style="margin-bottom:0;">
+                    <small style="color:#6b7280;">
+                        <b>Periksa File</b> hanya mengecek dan menampilkan error, tidak menyimpan apa pun.
+                        <b>Impor</b> menyimpan baris yang valid dan melewati baris yang error.
+                        Siswa dicocokkan lewat <b>username</b>: yang sudah ada <b>diperbarui</b>, yang belum ada <b>ditambahkan</b>.
+                        Sel yang dikosongkan tidak menghapus data lama. Disarankan klik <b>Periksa File</b> dulu karena impor mengubah data di database.
+                    </small>
+                </div>
+            </div>
+
+            <div class="modal-foot">
+                <div class="modal-foot-right">
+                    <button type="button" class="btn btn-secondary" onclick="closeImportModal()">Batal</button>
+                    <button type="submit" name="mode" value="check" class="btn btn-secondary">
+                        <i class="fa-solid fa-magnifying-glass-chart"></i> Periksa File
+                    </button>
+                    <button type="submit" name="mode" value="import" class="btn btn-primary">
+                        <i class="fa-solid fa-check"></i> Impor
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
 @endsection
 
 
 @push('scripts')
     <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/flatpickr.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/flatpickr/4.6.13/l10n/id.js"></script>
+    <script>
+        /* IMPORT SISWA */
+        function openImportModal()  { document.getElementById('importModalOverlay').classList.add('open'); }
+        function closeImportModal() { document.getElementById('importModalOverlay').classList.remove('open'); }
+
+        // Cegah klik ganda saat file besar sedang diproses
+        document.getElementById('importForm').addEventListener('submit', function (e) {
+            const btn = e.submitter;
+            setTimeout(() => this.querySelectorAll('button').forEach(b => b.disabled = true), 0);
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Memproses...';
+        });
+    </script>
     <script>
         /* FILTER: rentang tanggal bergabung (2 bulan, pilih awal lalu akhir) */
         (function () {

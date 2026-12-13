@@ -141,8 +141,11 @@ class InvoiceService
             self::TEMPLATE_KEY
         )->firstOrFail();
 
+        // Pendaftaran dengan paket yang sama digabung dalam satu invoice
         [$values, $hasInstallment, $unpaid] =
-            $this->valuesFor($payment);
+            $this->combinedValuesFor($payment);
+
+        unset($values['_plan'], $values['_current'], $values['_discount'], $values['_discount_info']);
 
         $content = $this->render(
             $template->content,
@@ -212,18 +215,86 @@ class InvoiceService
      * Invoice tagihan sebelum ada pembayaran: calon siswa belum menjadi siswa dan belum punya enrollment,
      * jadi isinya dihitung dari draf konversi (pilihan program, skema bayar, diskon, jatuh tempo).
      */
-    public function generateForDraft(\App\Models\ConvertDraft $draft, \App\Models\CandidateStudent $candidate): string
+    public function generateForDraft(\App\Models\ConvertDraft $draft, \App\Models\CandidateStudent $candidate, ?int $studentId = null): string
     {
         abort_if(empty($draft->selection), 404, 'Program belum dipilih.');
 
         $template = PrintTemplate::where('key', self::TEMPLATE_KEY)->firstOrFail();
 
-        $content = $this->render(
-            $template->content,
-            $this->valuesForDraft($draft, $candidate),
-            true,
-            true
-        );
+        $values = $this->valuesForDraft($draft, $candidate);
+
+        // Calon siswa mendaftar 2 program sekaligus: satu invoice dengan rincian per termin dijumlahkan.
+        // Pembagian diskon sama dengan saat disimpan (ConvertController::storeBundle): program kedua dulu.
+        if (! empty($draft->selection['program_package_id_2'])) {
+            $second  = \App\Models\ProgramPackage::findOrFail($draft->selection['program_package_id_2']);
+            $termin  = $draft->payment_scheme === 'Termin' && $second->supportsInstallment();
+            $les2    = $termin ? (float) $second->totalFor('Termin') : (float) $this->installments->packageTotalFor($second, false);
+            $d2      = min((float) $draft->discount, $les2);
+
+            $firstDraft           = $draft->replicate();
+            $firstDraft->discount = round((float) $draft->discount - $d2, 2);
+
+            $selection = $draft->selection;
+            $selection['program_package_id'] = $selection['program_package_id_2'];
+            $selection['class_id']           = $selection['class_id_2'] ?? null;
+            $selection['registration_fee']   = 0;
+            $selection['activity_fee']       = 0;
+            unset($selection['level_id']);
+
+            $secondDraft            = $draft->replicate();
+            $secondDraft->selection = $selection;
+            $secondDraft->discount  = $d2;
+
+            $one = $this->valuesForDraft($firstDraft, $candidate);
+            $two = $this->valuesForDraft($secondDraft, $candidate);
+
+            [$values] = $this->mergeParts([[$one, true, true], [$two, true, true]]);
+
+            // Gabungkan baris sama (Termin 1, 2, 3, dst.) dari kedua program menjadi satu baris
+            $plan = $one['_plan'];
+
+            foreach ($two['_plan'] as $row) {
+                $found = false;
+
+                foreach ($plan as $k => $existing) {
+                    if ($existing['label'] === $row['label']) {
+                        $plan[$k]['amount'] = (float) $existing['amount'] + (float) $row['amount'];
+                        $found = true;
+                        break;
+                    }
+                }
+
+                if (! $found) {
+                    $plan[] = $row;
+                }
+            }
+
+            $current = $this->currentDueIndexes($plan);
+
+            $values['rincian_tagihan'] = $this->billingRows($plan, $current, (float) $draft->discount, true);
+            $values['tahap']           = $this->stageDisplay($current !== []
+                ? implode(' & ', array_map(fn (int $i) => $plan[$i]['label'], $current))
+                : 'DP');
+        }
+
+
+        // Tambah Program: gabungkan dengan program berjalan yang paketnya sama
+        if ($studentId) {
+            $column = ($draft->selection['package_type'] ?? 'program') === 'private'
+                ? 'private_package_id'
+                : 'program_package_id';
+
+            $parts = $this->partsFor($studentId, $column, $draft->selection[$column] ?? null);
+
+            if ($parts !== []) {
+                $parts[] = [$values, true, true];
+                [$values] = $this->mergeParts($parts);
+            }
+        }
+
+        unset($values['_plan'], $values['_current'], $values['_discount'], $values['_discount_info']);
+
+        $content = $this->render($template->content, $values, true, true);
 
         return $this->toPdf($content, true);
     }
@@ -310,7 +381,12 @@ class InvoiceService
             'tanggal_tagihan' => e($this->dateId($billDate)),
             'tahap'           => e($tahap),
             'status'          => 'Belum Lunas',
-            'rincian_tagihan' => $this->billingRows($plan, $current, 0.0),
+            'rincian_tagihan' => $this->billingRows($plan, $current, (float) $draft->discount, true),
+            '_discount'      => (float) $draft->discount,
+            '_discount_info' => true,
+            // Dipakai untuk menggabungkan rincian dua program, dibuang sebelum dirender
+            '_plan'    => $plan,
+            '_current' => $current,
             'alamat_home_visit' => ($hvSessions > 0 && filled($selection['home_visit_address'] ?? null))
                 ? nl2br(e(trim($selection['home_visit_address'])))
                 : '',
@@ -498,6 +574,155 @@ class InvoiceService
      * INVOICE PAKET
      * ========================================================== */
 
+    /**
+     * Gabungan invoice siswa untuk pendaftaran aktif dengan paket yang sama (reguler / private dibedakan).
+     * Hanya tampilan: data pembayaran tiap pendaftaran tetap terpisah.
+     */
+    private function combinedValuesFor(Payment $payment): array
+    {
+        $own    = $payment->enrollment;
+        $column = $own->private_package_id ? 'private_package_id' : 'program_package_id';
+
+        $parts = in_array($own->status, ['Active', 'Waiting Class'], true)
+            ? $this->partsFor($own->student_id, $column, $own->{$column}, $payment)
+            : [];
+
+        return count($parts) < 2 ? $this->valuesFor($payment) : $this->mergeParts($parts);
+    }
+
+    /** Isi invoice tiap pendaftaran aktif siswa dengan paket yang sama (yang sudah ada pembayarannya). */
+    private function partsFor(int $studentId, string $column, $packageId, ?Payment $current = null): array
+    {
+        if (! $packageId) {
+            return [];
+        }
+
+        $group = \App\Models\ClassEnrollment::query()
+            ->where('student_id', $studentId)
+            ->whereIn($column, $column === 'program_package_id'
+                ? app(PaketGabunganService::class)->idSetara($packageId)
+                : [$packageId])
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->orderBy('id')
+            ->get();
+
+        $parts = [];
+
+        foreach ($group as $enrollment) {
+            $last = $current && $enrollment->id === $current->enrollment_id
+                ? $current
+                : $enrollment->packagePayments()->latest('id')->first();
+
+            if (! $last) {
+                continue;
+            }
+
+            $last->loadMissing([
+                'enrollment.student.currentLevel.category',
+                'enrollment.class.schedules',
+                'enrollment.programPackage.program',
+                'enrollment.programPackage.level',
+                'enrollment.privatePackage',
+            ]);
+
+            $parts[] = $this->valuesFor($last);
+        }
+
+        return $parts;
+    }
+
+    /** Satukan beberapa isi invoice: angka dijumlah, rincian dikelompokkan per kelas. */
+    /** Gabungkan rencana tagihan beberapa program: baris berlabel sama dijumlah. */
+    private function mergePlans(array $plans): array
+    {
+        $merged = array_shift($plans);
+
+        foreach ($plans as $plan) {
+            foreach ($plan as $row) {
+                $hit = null;
+
+                foreach ($merged as $k => $m) {
+                    if ($m['label'] === $row['label']) {
+                        $hit = $k;
+                        break;
+                    }
+                }
+
+                if ($hit === null) {
+                    $merged[] = $row;
+                    continue;
+                }
+
+                $m = $merged[$hit];
+                $paidAmount = (float) ($m['paid_amount'] ?? ($m['paid'] ? $m['amount'] : 0))
+                    + (float) ($row['paid_amount'] ?? ($row['paid'] ? $row['amount'] : 0));
+                $amount = (float) $m['amount'] + (float) $row['amount'];
+
+                $merged[$hit]['amount']      = $amount;
+                $merged[$hit]['paid_amount'] = $paidAmount;
+                $merged[$hit]['none']        = ! empty($m['none']) && ! empty($row['none']);
+                $merged[$hit]['paid']        = $paidAmount + 0.005 >= $amount;
+                $merged[$hit]['paid_date']   = ($m['paid_date'] ?? null) && ($row['paid_date'] ?? null)
+                    ? max($m['paid_date'], $row['paid_date'])
+                    : ($m['paid_date'] ?? $row['paid_date'] ?? null);
+            }
+        }
+
+        return array_values($merged);
+    }
+
+    private function mergeParts(array $parts): array
+    {
+        $all    = collect($parts)->map(fn ($p) => $p[0]);
+        $values = $all->first(); // nomor invoice mengikuti pendaftaran paling awal
+
+        // Info "yang harus dibayar" diambil dari pendaftaran pertama yang belum lunas
+        if ($due = collect($parts)->first(fn ($p) => $p[2])) {
+            foreach (['tanggal_tagihan', 'tahap', 'status', 'jatuh_tempo_berikutnya', 'contoh_keterangan'] as $key) {
+                $values[$key] = $due[0][$key];
+            }
+        }
+
+        foreach (['total_tagihan', 'sudah_dibayar', 'jumlah_dibayar', 'sisa_setelah_ini', 'harga_paket', 'harga_per_bulan'] as $key) {
+            $values[$key] = $this->rupiah($all->sum(fn ($v) => (float) preg_replace('/\D/', '', $v[$key])));
+        }
+
+        $values['jumlah_pertemuan'] = (string) $all->sum(fn ($v) => (int) $v['jumlah_pertemuan']);
+
+        foreach (['paket', 'kelas', 'jadwal', 'daftar_pertemuan', 'catatan', 'rincian_dibayar'] as $key) {
+            $values[$key] = $all->pluck($key)->filter()->unique()->implode('<br>');
+        }
+
+        foreach (['rincian_awal', 'rincian_diskon', 'rincian_tambahan'] as $key) {
+            $values[$key] = $all->pluck($key)->implode('');
+        }
+
+        // Rincian bayar: baris yang sama (Termin 1, Termin 2, ...) dari kedua program dijadikan satu baris
+        if ($all->every(fn ($v) => isset($v['_plan']))) {
+            $plan = $this->mergePlans($all->pluck('_plan')->all());
+            $current = $this->currentDueIndexes($plan);
+
+            $values['rincian_tagihan'] = $this->billingRows(
+                $plan, $current,
+                (float) $all->sum(fn ($v) => $v['_discount'] ?? 0),
+                $all->contains(fn ($v) => ! empty($v['_discount_info']))
+            );
+            $values['status'] = $current === []
+                ? '<span style="color:#1E8E3E;font-weight:bold;">Lunas</span>'
+                : 'Belum Lunas';
+        } else {
+            // Tanpa rencana tagihan: rincian diberi judul per kelas
+            $values['rincian_tagihan'] = $all->map(fn ($v) => '<tr><td colspan="5" style="border:1px solid #000;padding:3px 6px;font-weight:bold;">'
+                . $v['kelas'] . '</td></tr>' . $v['rincian_tagihan'])->implode('');
+        }
+
+        return [
+            $values,
+            collect($parts)->contains(fn ($p) => $p[1]),
+            collect($parts)->contains(fn ($p) => $p[2]),
+        ];
+    }
+
     private function valuesFor(Payment $payment): array
     {
         $enrollment = $payment->enrollment;
@@ -586,7 +811,11 @@ class InvoiceService
             'status' => $unpaid
                 ? 'Belum Lunas'
                 : '<span style="color:#1E8E3E;font-weight:bold;">Lunas</span>',
-            'rincian_tagihan' => $this->billingRows($plan, $current, $showDiscount ? $discount : 0.0),
+            'rincian_tagihan' => $this->billingRows($plan, $current, $discount, ! $showDiscount),
+            // Untuk menggabungkan rincian dua program; dibuang sebelum dirender
+            '_plan'     => $plan,
+            '_discount'      => (float) $discount,
+            '_discount_info' => ! $showDiscount,
             'alamat_home_visit' => filled($enrollment->home_visit_address)
                 ? nl2br(e(trim($enrollment->home_visit_address)))
                 : '',
@@ -629,14 +858,10 @@ class InvoiceService
                     (float) $enrollment->activity_fee
                 ),
 
-            // Baris di bawah Biaya Les: diskon
-            'rincian_diskon' => $this->feeRow(
-                'Diskon',
-                (float) $enrollment->discount,
-                true
-            ),
+            // Baris diskon tidak ditampilkan pada invoice.
+            'rincian_diskon' => '',
 
-            // Dipertahankan untuk template lama yang masih memakai satu penanda
+            // Dipertahankan untuk template lama yang masih memakai satu penanda.
             'rincian_tambahan' =>
                 $this->feeRow(
                     'Biaya pendaftaran',
@@ -645,11 +870,6 @@ class InvoiceService
                 . $this->feeRow(
                     'Biaya aktivitas',
                     (float) $enrollment->activity_fee
-                )
-                . $this->feeRow(
-                    'Diskon',
-                    (float) $enrollment->discount,
-                    true
                 ),
 
             // Termasuk Home Visit saat konversi (digabung di invoice yang sama)
@@ -777,6 +997,10 @@ class InvoiceService
                 'paid_date' => $regDate,
                 'paid_amount' => min($regPaid, (float) $due['pendaftaran']),
             ];
+        } else {
+            // Tidak ada biaya pendaftaran: tetap tampil Rp0 supaya jelas tidak ada tagihan
+            $lines[] = ['label' => 'Biaya Pendaftaran', 'due' => null, 'amount' => 0.0, 'paid' => true,
+                'paid_date' => null, 'paid_amount' => 0.0, 'none' => true];
         }
 
         if ($due['aktivitas'] > 0) {
@@ -788,6 +1012,9 @@ class InvoiceService
                 'paid_date' => $actDate,
                 'paid_amount' => min($actPaid, (float) $due['aktivitas']),
             ];
+        } else {
+            $lines[] = ['label' => 'Biaya Aktivitas', 'due' => null, 'amount' => 0.0, 'paid' => true,
+                'paid_date' => null, 'paid_amount' => 0.0, 'none' => true];
         }
 
         // Home Visit bagian dari tagihan paket (kelas private baru): uang masuk menutup pendaftaran, aktivitas,
@@ -965,7 +1192,7 @@ class InvoiceService
      * Baris tabel rincian bayar invoice tagihan (header dan baris Total tagihan ada di template).
      * Baris yang harus dibayar sekarang berwarna merah. Keterangan: "Lunas" (hijau) atau "Belum Lunas", tanggal lunas di kolom sendiri.
      */
-    private function billingRows(array $plan, array $current, float $discount): string
+    private function billingRows(array $plan, array $current, float $discount, bool $info = false): string
     {
         $td = 'border:1px solid #000;padding:3px 6px;vertical-align:top;';
 
@@ -978,11 +1205,13 @@ class InvoiceService
 
             // Keterangan: Lunas (hijau) atau Belum Lunas; tanggal lunas di kolom terpisah
             // Home Visit yang belum lunas selalu merah
-            $note = $line['paid']
+            $note = ! empty($line['none'])
+                ? '-'
+                : ($line['paid']
                 ? '<span style="color:#1E8E3E;font-weight:bold;">Lunas</span>'
                 : (! empty($line['danger'])
                     ? '<span font-weight:bold;">Belum Lunas</span>'
-                    : 'Belum Lunas');
+                    : 'Belum Lunas'));
 
             // Nominal tagihan ada di kolom Nominal; dibayar dan sisa ditulis di bawah status
             $paidAmount = (float) ($line['paid_amount'] ?? ($line['paid'] ? $line['amount'] : 0.0));
@@ -996,14 +1225,6 @@ class InvoiceService
                 . '<td style="' . $row . 'text-align:right;white-space:nowrap;">' . $this->rupiah($line['amount']) . '</td>'
                 . '<td style="' . $row . 'text-align:center;">' . $note . '</td>'
                 . '<td style="' . $row . 'text-align:center;">' . $paidDate . '</td>'
-                . '</tr>';
-        }
-
-        if ($discount > 0) {
-            $html .= '<tr>'
-                . '<td colspan="2" style="' . $td . '">Diskon</td>'
-                . '<td style="' . $td . 'text-align:right;white-space:nowrap;">- ' . $this->rupiah($discount) . '</td>'
-                . '<td colspan="2" style="' . $td . '">&nbsp;</td>'
                 . '</tr>';
         }
 
@@ -1143,10 +1364,14 @@ class InvoiceService
         $lines = $dates
             ->map(fn ($d) => Carbon::parse($d))
             ->groupBy(fn (Carbon $d) => $d->format('Y-m'))
-            ->map(fn ($group) => $group->first()->copy()->locale('id')->translatedFormat('F Y')
-                . ': ' . $group->map(fn (Carbon $d) => $d->format('j'))->implode(', '));
+            ->map(function ($group) {
+                $month = e($group->first()->copy()->locale('id')->translatedFormat('F Y'));
+                $days  = $group->map(fn (Carbon $d) => $d->format('j'))->implode(', ');
 
-        return implode('<br>', $lines->map(fn ($l) => e($l))->all());
+                return '<strong>' . $month . ':</strong> ' . e($days);
+            });
+
+        return $lines->implode('<br>');
     }
 
     /**
@@ -1193,6 +1418,11 @@ class InvoiceService
         bool $hasInstallment,
         bool $unpaid
     ): string {
+        // Daftar pertemuan dibagi dua kolom: separuh pertama di kiri, sisanya di kanan
+        if (! empty($values['daftar_pertemuan'])) {
+            $values['daftar_pertemuan'] = $this->splitInTwoColumns((string) $values['daftar_pertemuan']);
+        }
+
         $html = str_replace(
             [
                 '<!--RINCIAN_AWAL-->',
@@ -1369,6 +1599,30 @@ class InvoiceService
             fn (string $part) => trim($part) === 'Lunas' ? 'Pelunasan' : trim($part),
             explode(' & ', $stage)
         ));
+    }
+
+    /**
+     * Bagi baris-baris (dipisah <br>) menjadi dua kolom sama banyak: kalau 8 baris, 1-4 di kiri dan 5-8 di kanan.
+     * Ganjil: kolom kiri mendapat satu baris lebih banyak. Kurang dari 2 baris dibiarkan apa adanya.
+     */
+    private function splitInTwoColumns(string $html): string
+    {
+        $lines = array_values(array_filter(
+            array_map('trim', preg_split('/<br\s*\/?\s*>/i', $html)),
+            fn (string $line) => $line !== ''
+        ));
+
+        if (count($lines) < 2) {
+            return $html;
+        }
+
+        $half = (int) ceil(count($lines) / 2);
+        $td   = 'width:50%;vertical-align:top;border:none;padding:0 ';
+
+        return '<table style="width:100%;border-collapse:collapse;"><tr>'
+            . '<td style="' . $td . '8px 0 0;">' . implode('<br>', array_slice($lines, 0, $half)) . '</td>'
+            . '<td style="' . $td . '0 0 8px;">' . implode('<br>', array_slice($lines, $half)) . '</td>'
+            . '</tr></table>';
     }
 
     /** Satu baris tabel Rincian Biaya invoice biaya tambahan. */

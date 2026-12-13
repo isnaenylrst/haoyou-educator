@@ -219,13 +219,18 @@
                             </div>
 
                             <div class="small text-muted">
-                                <i class="fa-regular fa-clock me-1"></i>
                                 @forelse($pc->schedules as $sc)
-                                    {{ $sc->day }} {{ substr($sc->start_time, 0, 5) }}–{{ substr($sc->end_time, 0, 5) }}{{ !$loop->last ? ' · ' : '' }}
+                                    <div>
+                                        <i class="fa-regular fa-clock me-1"></i>
+                                        {{ $sc->day }} {{ substr($sc->start_time, 0, 5) }}–{{ substr($sc->end_time, 0, 5) }}
+                                        @if($sc->focus)
+                                            <span class="badge bg-light text-dark border ms-1">Fokus: {{ $sc->focus }}</span>
+                                        @endif
+                                    </div>
                                 @empty
-                                    Belum ada jadwal
+                                    <div>Belum ada jadwal</div>
                                 @endforelse
-                                · {{ $pc->delivery_mode }}
+                                <div>{{ $pc->delivery_mode }}</div>
                             </div>
 
                             @if($pc->conflict)

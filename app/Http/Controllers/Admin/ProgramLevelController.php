@@ -343,6 +343,7 @@ class ProgramLevelController extends Controller
             'price'            => (float) $package->price,
             'installment_price' => $package->installment_price !== null ? (float) $package->installment_price : null,
             'installment_count' => $package->installment_count,
+            'gabungan_kelompok' => $package->gabungan_kelompok,
             'is_active'        => (bool) $package->is_active,
         ]);
     }
@@ -387,6 +388,7 @@ class ProgramLevelController extends Controller
             'price'            => ['required', 'numeric', 'min:0'],
             'installment_price' => ['nullable', 'numeric', 'min:0'],
             'installment_count' => ['nullable', 'integer', 'min:2', 'max:' . \App\Services\PaymentInstallmentService::TERMIN_MAX],
+            'gabungan_kelompok' => ['nullable', 'string', 'max:50'],
             'is_active'        => ['nullable', 'boolean'],
         ]);
 
@@ -395,14 +397,14 @@ class ProgramLevelController extends Controller
             $levelId    = $request->input('level_id');
             $programId  = $request->input('program_id');
 
-            // Jumlah termin harus membagi habis durasi kelas, supaya jarak antar termin bulat
-            // (mis. 6 bulan: 2, 3, atau 6 termin; 3 bulan: 3 termin).
+            // Jumlah termin tidak boleh melebihi durasi kelas (bulan).
+            // Kalau tidak habis dibagi, jarak antar termin dibulatkan ke bawah.
             $termCount = (int) $request->input('installment_count');
             $months    = (int) $request->input('duration_months');
-            if ($termCount > 0 && $months > 0 && ($termCount > $months || $months % $termCount !== 0)) {
+            if ($termCount > 0 && $months > 0 && $termCount > $months) {
                 $validator->errors()->add(
                     'installment_count',
-                    'Jumlah termin harus membagi habis durasi kelas (mis. 6 bulan: 2, 3, atau 6 termin).'
+                    'Jumlah termin tidak boleh lebih banyak dari durasi kelas (bulan).'
                 );
             }
 

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\ClassEnrollment;
 use App\Models\ClassSession;
+use App\Models\ProgramPackage;
 use App\Models\PrintTemplate;
 use App\Models\Setting;
 use App\Models\Student;
@@ -159,6 +160,17 @@ class RegistrationFormService
             'packagePayments',
         ]);
 
+        // Program gabungan dicetak sebagai satu formulir (satu kelas): selalu dari pendaftaran dengan id terkecil
+        $mate = $this->bundleMate($enrollment);
+
+        if ($mate) {
+            if ($mate->id < $enrollment->id) {
+                [$enrollment, $mate] = [$mate, $enrollment];
+            }
+
+            $mate->loadMissing(['class.schedules', 'programPackage.program', 'privatePackage', 'packagePayments']);
+        }
+
         $key = $enrollment->private_package_id ? 'form_private' : 'form_regular';
         $template = PrintTemplate::where('key', $key)->firstOrFail();
 
@@ -166,12 +178,22 @@ class RegistrationFormService
         $manual = is_array($enrollment->form_manual) ? $enrollment->form_manual : [];
         $values = $this->applyManual($this->valuesFor($student, $enrollment), $manual);
 
+        // Nilai tiap program disimpan terpisah (sebelum digabung) untuk rincian per program di tabel pembayaran
+        $programs = [$values];
+
+        if ($mate) {
+            $mateManual   = is_array($mate->form_manual) ? $mate->form_manual : [];
+            $mateValues   = $this->applyManual($this->valuesFor($student, $mate), $mateManual ?: $manual);
+            $programs[]   = $mateValues;
+            $values       = $this->mergeBundleValues($values, $mateValues);
+        }
+
         // Tabel pembayaran dibuat setelah tanggal manual (jatuh tempo dari admin) diterapkan
         $isTermin    = $enrollment->payment_scheme === 'Termin';
         $terminCount = $isTermin ? $this->installments()->terminCountFor($enrollment) : 0;
 
         // Tabel gabungan: Pendaftaran, Aktivitas, lalu Lunas atau Termin 1..N dalam satu tabel
-        $values['tabel_pembayaran'] = $this->paymentTable($values, $isTermin, $terminCount);
+        $values['tabel_pembayaran'] = $this->paymentTable($values, $isTermin, $terminCount, $programs);
 
         // Format lama (tabel termin terpisah), tetap diisi supaya template yang sudah diedit admin tidak rusak
         $values['tabel_termin'] = $isTermin ? $this->terminTable($values, $terminCount) : '';
@@ -187,6 +209,82 @@ class RegistrationFormService
             $values,
             $enrollment->payment_scheme === 'Termin',
         ));
+    }
+
+    /** Pasangan program gabungan (satu kelompok, siswa sama, tanggal daftar sama, aktif). Null kalau bukan tepat satu. */
+    public function bundleMate(ClassEnrollment $enrollment): ?ClassEnrollment
+    {
+        if (! $enrollment->program_package_id || $enrollment->private_package_id) {
+            return null;
+        }
+
+        if (blank(ProgramPackage::find($enrollment->program_package_id)?->gabungan_kelompok)) {
+            return null;
+        }
+
+        $mates = ClassEnrollment::query()
+            ->where('student_id', $enrollment->student_id)
+            ->where('id', '!=', $enrollment->id)
+            ->whereIn('program_package_id', app(PaketGabunganService::class)->idSetara($enrollment->program_package_id))
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->whereDate('enrollment_date', $enrollment->enrollment_date)
+            ->get();
+
+        return $mates->count() === 1 ? $mates->first() : null;
+    }
+
+    /** True untuk pendaftaran kedua dalam program gabungan (tombol formulirnya disembunyikan). */
+    public function isBundleSecondary(ClassEnrollment $enrollment): bool
+    {
+        $mate = $this->bundleMate($enrollment);
+
+        return $mate !== null && $mate->id < $enrollment->id;
+    }
+
+    /** Gabungkan nilai formulir dua program: nominal dijumlah, nama dan jadwal digabung. */
+    private function mergeBundleValues(array $a, array $b): array
+    {
+        $money = fn ($v) => (float) preg_replace('/\D/', '', strip_tags((string) $v));
+        $date  = fn ($v) => $v !== '' ? Carbon::createFromFormat('d/m/Y', $v) : null;
+
+        foreach (['biaya_pendaftaran', 'biaya_aktivitas', 'biaya_les', 'diskon', 'biaya_home_visit', 'total_pembayaran'] as $k) {
+            $a[$k] = $this->rupiah($money($a[$k] ?? '') + $money($b[$k] ?? ''));
+        }
+
+        $a['total_pertemuan'] = e((int) strip_tags((string) ($a['total_pertemuan'] ?? 0)) + (int) strip_tags((string) ($b['total_pertemuan'] ?? 0)));
+
+        foreach (['paket'] as $k) {
+            $a[$k] = trim(($a[$k] ?? '') . ' + ' . ($b[$k] ?? ''), ' +');
+        }
+
+        foreach (['jadwal'] as $k) {
+            $a[$k] = trim(($a[$k] ?? '') . '<br>' . ($b[$k] ?? ''), '<br>');
+        }
+
+        // Pasangan *_nominal / *_tanggal: nominal dijumlah; tanggal terisi hanya kalau semua komponen yang ada sudah dibayar
+        foreach (array_keys($a) as $k) {
+            if (! str_ends_with($k, '_nominal')) {
+                continue;
+            }
+
+            $dateKey = substr($k, 0, -strlen('_nominal')) . '_tanggal';
+            $na = $money($a[$k]);
+            $nb = $money($b[$k] ?? '');
+
+            if ($na > 0 && $nb > 0) {
+                $da = $date($a[$dateKey] ?? '');
+                $db = $date($b[$dateKey] ?? '');
+                $a[$dateKey] = ($da && $db) ? ($da->gte($db) ? $da : $db)->format('d/m/Y') : '';
+            } elseif ($nb > 0) {
+                $a[$dateKey] = $b[$dateKey] ?? '';
+            }
+
+            if ($na > 0 || $nb > 0) {
+                $a[$k] = $this->rupiah($na + $nb);
+            }
+        }
+
+        return $a;
     }
 
     /** Nama paket untuk baris skema Lunas (kembali ke "Lunas" kalau paket tidak ditemukan). */
@@ -598,6 +696,28 @@ class RegistrationFormService
             }
         }
 
+        // Belum ada pembayaran sama sekali (mis. program kedua dari pendaftaran gabungan dengan DP kecil):
+        // nominal diambil dari rencana tagihan supaya jumlah gabungan di formulir tetap lengkap
+        if (! $first && ! $enrollment->private_package_id) {
+            if ($enrollment->payment_scheme === 'Termin') {
+                $shares = $this->installments()->terminLesShares($enrollment, 0.0)['shares'];
+
+                foreach (range(1, count($shares)) as $n) {
+                    $text = ($shares[$n - 1] ?? 0) > 0 ? $this->rupiah($shares[$n - 1]) : '';
+
+                    $values['termin' . $n . '_nominal'] = $text;
+
+                    if ($n === 1) {
+                        $values['termin1_lunas_nominal'] = $text;
+                    }
+                }
+            } else {
+                $les = max($lesTotal - $discount, 0);
+
+                $values['termin1_lunas_nominal'] = $les > 0 ? $this->rupiah($les) : '';
+            }
+        }
+
         // Formulir private (kolom DP / Lunas): nominal terisi otomatis dari tagihan,
         // tanggal tetap kosong sampai benar-benar dibayar.
         if ($enrollment->private_package_id) {
@@ -690,27 +810,47 @@ class RegistrationFormService
      * Baris: Biaya Pendaftaran, Biaya Aktivitas, lalu "Lunas" (skema Lunas) atau Termin 1..N (skema Termin,
      * sebanyak $terminCount). Tanggal = jatuh tempo yang diinput admin saat konversi (form_manual);
      * kalau tidak diisi, tetap memakai tanggal otomatis seperti sebelumnya.
+     *
+     * Program gabungan ($programs berisi nilai tiap program, minimal 2): pendaftaran dan aktivitas tetap satu baris
+     * (hanya dikenakan sekali). Skema Lunas: satu baris per program (nama paket + nominalnya sendiri).
+     * Skema Termin: tiap baris Termin n menampilkan total kedua program, dengan rincian nominal per program di bawahnya.
+     *
      * Nilai di $values sudah berformat (rupiah / d/m/Y), jadi aman dimasukkan ke HTML.
+     *
+     * @param  array<int, array<string, mixed>>  $programs
      */
-    private function paymentTable(array $values, bool $termin, int $terminCount): string
+    private function paymentTable(array $values, bool $termin, int $terminCount, array $programs = []): string
     {
-        $lines = [
-            ['Biaya Pendaftaran', 'dp_pendaftaran'],
-            ['Biaya Aktivitas', 'dp_aktivitas'],
-        ];
+        // Tiap baris: [nama, tanggal, nominal]. Program gabungan sudah dijumlahkan di $values.
+        $lines = [];
+
+        $push = function (string $name, string $prefix, bool $zero = false) use (&$lines, $values) {
+            $tanggal = (string) ($values[$prefix . '_tanggal'] ?? '');
+            $nominal = (string) ($values[$prefix . '_nominal'] ?? '');
+
+            // Tidak ada tagihan (mis. siswa lama tanpa biaya pendaftaran): tampil Rp0 dan "-"
+            if ($zero && $nominal === '') {
+                [$tanggal, $nominal] = ['-', $this->rupiah(0)];
+            }
+
+            $lines[] = [$name, $tanggal, $nominal];
+        };
+
+        $push('Biaya Pendaftaran', 'dp_pendaftaran', true);
+        $push('Biaya Aktivitas', 'dp_aktivitas', true);
 
         // Baris Biaya Home Visit hanya muncul kalau kelas private ini Home Visit
         if (($values['dp_home_visit_nominal'] ?? '') !== '') {
-            $lines[] = [(string) ($values['dp_home_visit_label'] ?? 'Biaya Home Visit'), 'dp_home_visit'];
+            $push((string) ($values['dp_home_visit_label'] ?? 'Biaya Home Visit'), 'dp_home_visit');
         }
 
         if ($termin) {
             for ($n = 1; $n <= $terminCount; $n++) {
-                $lines[] = ['Termin ' . $n, 'termin' . $n];
+                $push('Termin ' . $n, 'termin' . $n);
             }
         } else {
-            // Skema Lunas: baris memakai nama paket (sudah di-escape di $values['paket']), bukan kata "Lunas"
-            $lines[] = [(($values['paket'] ?? '') !== '' ? $values['paket'] : 'Lunas'), 'termin1_lunas'];
+            // Skema Lunas: baris memakai nama paket (program gabungan: "A + B"), bukan kata "Lunas"
+            $push((($values['paket'] ?? '') !== '' ? $values['paket'] : 'Lunas'), 'termin1_lunas');
         }
 
         // Baris dipadatkan kalau terlalu banyak supaya formulir tidak meluber ke halaman berikutnya
@@ -723,10 +863,7 @@ class RegistrationFormService
 
         $rows = '';
 
-        foreach ($lines as [$name, $prefix]) {
-            $tanggal = $values[$prefix . '_tanggal'] ?? '';
-            $nominal = $values[$prefix . '_nominal'] ?? '';
-
+        foreach ($lines as [$name, $tanggal, $nominal]) {
             $rows .= '<tr>'
                 . '<td style="' . $label . '">' . $name . '</td>'
                 . '<td style="' . $cell . '">' . ($tanggal === '' ? '&nbsp;' : $tanggal) . '</td>'

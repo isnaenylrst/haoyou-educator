@@ -245,11 +245,9 @@
                         </td>
 
                         <td>
-                            @if ($kelas->teacher)
-                                {{ $kelas->teacher->name }}
-                            @else
-                                <span style="color:#dc2626;font-weight:600;">Belum ada guru</span>
-                            @endif
+                            @foreach ($kelas->schedules->whereNull('effective_until') as $sc)
+                                <div>{{ $sc->day }}: {{ $sc->teacher?->name ?? 'Belum ada guru' }}</div>
+                            @endforeach
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">

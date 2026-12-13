@@ -91,7 +91,7 @@ class ClassSessionRescheduleService
         $slot      = $this->slotFrom($session, $data);
         $newDay    = ClassScheduleService::DAYS[Carbon::parse($slot['date'])->dayOfWeekIso - 1];
         $targetDow = Carbon::parse($slot['date'])->dayOfWeekIso - 1; // 0 = Senin
-        $teacherId = $session->teacher_id ?? $session->class?->teacher_id;
+        $teacherId = $session->teacher_id ?? $old->teacher_id ?? $session->class?->teacher_id;
         $row       = [
             'day'        => $newDay,
             'start_time' => substr($slot['start'], 0, 5),
@@ -188,6 +188,8 @@ class ClassSessionRescheduleService
 
                 $new = ClassSchedule::create($pattern + [
                     'class_id'        => $old->class_id,
+                    'teacher_id'      => $old->teacher_id,
+                    'focus'           => $old->focus,
                     'effective_from'  => min($patternDate, $slot['date']),
                     'effective_until' => null,
                 ]);

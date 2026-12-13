@@ -145,6 +145,43 @@
         </div>
     </form>
 
+    {{-- ===== Akun Login Siswa ===== --}}
+    <form method="POST" action="{{ route('admin.siswa.account', $siswa) }}" class="sd-card" autocomplete="off">
+        @csrf
+        @method('PUT')
+
+        <div class="form-section" style="margin-bottom:0;">
+            <div class="form-section-title"><i class="fa-solid fa-key"></i> Akun Login</div>
+
+            <div class="form-grid">
+                <div class="form-field full">
+                    <label>Username *</label>
+                    <input type="text" name="username" value="{{ old('username', $siswa->user?->username) }}" required>
+                </div>
+                <div class="form-field full">
+                    <label>{{ $siswa->user ? 'Password Baru (kosongkan jika tidak diganti)' : 'Password *' }}</label>
+                    <div style="position:relative;">
+                        <input type="password" name="password" minlength="8" autocomplete="new-password"
+                               style="width:100%;padding-right:44px;" @required(! $siswa->user)>
+                        <button type="button" aria-label="Tampilkan password"
+                                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:#6b7280;"
+                                onclick="const i = this.previousElementSibling, show = i.type === 'password';
+                                         i.type = show ? 'text' : 'password';
+                                         this.firstElementChild.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';">
+                            <i class="fa-regular fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="sd-actions">
+            <button type="submit" class="btn btn-primary">
+                <i class="fa-solid fa-check"></i> Simpan Akun
+            </button>
+        </div>
+    </form>
+
     {{-- ===== Poin & riwayat ===== --}}
     <div class="sd-card">
         <div class="form-section" style="margin-bottom:0;">
@@ -279,7 +316,7 @@
                                 </td>
                                 <td style="text-align: center; vertical-align: middle;">
                                     <div class="sd-icon-row" style="display: flex; justify-content: center; align-items: center;">
-                                        @unless ($p['is_history'])
+                                        @unless ($p['is_history'] || ($p['form_hidden'] ?? false))
                                             <a href="{{ route('admin.siswa.formulir', [$siswa, $p['enrollment_id']]) }}" target="_blank" rel="noopener"
                                             class="sd-icon-btn" title="Formulir pendaftaran (PDF)" aria-label="Formulir pendaftaran">
                                                 <i class="fa-regular fa-file-pdf"></i>
@@ -463,7 +500,7 @@
     </div>
 
     {{-- ===== Status pembayaran ===== --}}
-    <div class="sd-card">
+    {{-- <div class="sd-card">
         <div class="form-section" style="margin-bottom:0;">
             <div class="form-section-title"><i class="fa-solid fa-money-bill-wave"></i> Status Pembayaran</div>
 
@@ -536,7 +573,7 @@
                 </table>
             </div>
         </div>
-    </div>
+    </div> --}}
 
 @endsection
 

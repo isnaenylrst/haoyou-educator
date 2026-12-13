@@ -96,9 +96,9 @@ class PaymentInstallmentService
         ?string $proofPath = null,
         ?string $invoiceNumber = null,
     ): Payment {
-        if ($amount <= 0) {
+        if ($amount < 0) {
             throw ValidationException::withMessages([
-                'amount_paid' => 'Nominal bayar harus lebih dari 0.',
+                'amount_paid' => 'Nominal bayar tidak boleh negatif.',
             ]);
         }
 
@@ -119,9 +119,22 @@ class PaymentInstallmentService
 
             $totalBill = $this->totalBillFor($enrollment);
 
-            if (! $totalBill) {
+            if ($totalBill === null) {
                 throw ValidationException::withMessages([
                     'enrollment_id' => 'Enrollment ini tidak punya paket (program/private) yang valid, tidak bisa hitung tagihan.',
+                ]);
+            }
+
+            // Program gratis (tagihan Rp 0): tidak ada yang perlu dibayar, nominal 0 dicatat sebagai Lunas
+            $isFree = $totalBill <= 0;
+
+            if ($isFree) {
+                $amount = 0.0;
+            }
+
+            if ($amount <= 0 && ! $isFree) {
+                throw ValidationException::withMessages([
+                    'amount_paid' => 'Nominal bayar harus lebih dari 0.',
                 ]);
             }
 
@@ -155,13 +168,19 @@ class PaymentInstallmentService
             // Aturan nominal & tahap (dibaca setelah enrollment terkunci)
             $next = $this->nextPayment($enrollment);
 
-            if ($next === null) {
+            if ($isFree) {
+                if ($enrollment->packagePayments()->exists()) {
+                    throw ValidationException::withMessages([
+                        'amount_paid' => 'Tagihan enrollment ini sudah lunas.',
+                    ]);
+                }
+
+                $stage = 'Lunas';
+            } elseif ($next === null) {
                 throw ValidationException::withMessages([
                     'amount_paid' => 'Tagihan enrollment ini sudah lunas.',
                 ]);
-            }
-
-            if ($next['exact']) {
+            } elseif ($next['exact']) {
                 if (abs($amount - $next['amount']) > 0.01) {
                     throw ValidationException::withMessages([
                         'amount_paid' => "Pembayaran {$next['stage']} harus sebesar Rp"
@@ -182,7 +201,7 @@ class PaymentInstallmentService
                 $stage = $remaining <= 0 ? 'Lunas' : 'DP';
             }
 
-            return Payment::create([
+            $payment = Payment::create([
                 'enrollment_id' => $enrollment->id,
                 // Pembayaran pertama memakai nomor invoice tagihan yang sudah diterbitkan sebelum bayar (kalau ada)
                 'invoice_number' => $invoiceNumber ?: $this->generateInvoiceNumber(),
@@ -196,6 +215,16 @@ class PaymentInstallmentService
                 'payment_proof_path' => $proofPath,
                 'status' => $remaining <= 0 ? 'Paid' : 'Partial',
             ]);
+
+            // Sisa 0 = enrollment lunas: semua pembayaran paketnya (DP, termin sebelumnya) ikut berstatus Paid
+            if ($remaining <= 0) {
+                Payment::query()
+                    ->where('enrollment_id', $enrollment->id)
+                    ->where('payment_type', Payment::TYPE_PACKAGE)
+                    ->update(['status' => 'Paid']);
+            }
+
+            return $payment;
         });
     }
 
@@ -206,9 +235,13 @@ class PaymentInstallmentService
      */
     public function minimumDownPayment(float $registrationFee, float $activityFee, float $totalBill): float
     {
+        if ($totalBill <= 0) {
+            return 0.0;   // program gratis: tidak ada DP
+        }
+
         $min = $registrationFee > 0 ? $registrationFee : $activityFee;
 
-        return round(min(max($min, 1), max($totalBill, 1)), 2);
+        return round(min(max($min, 1), $totalBill), 2);
     }
 
     /**
@@ -238,6 +271,22 @@ class PaymentInstallmentService
         }
 
         $first = $enrollment->packagePayments()->orderBy('id')->first();
+
+        // Siswa lama + Termin: tanpa DP, langsung Termin 1
+        if (! $first && $this->noDownPayment($enrollment)) {
+            $row = $this->terminPlan($enrollment, 0.0)[0] ?? null;
+
+            if ($row) {
+                return [
+                    'stage'     => $row['stage'],
+                    'exact'     => true,
+                    'amount'    => round($row['amount'], 2),
+                    'min'       => round($row['amount'], 2),
+                    'max'       => round($row['amount'], 2),
+                    'remaining' => $remaining,
+                ];
+            }
+        }
 
         // Belum ada pembayaran: DP, nominal manual
         if (! $first) {
@@ -338,8 +387,33 @@ class PaymentInstallmentService
      *
      * @return array{shares: array<int,float>, activity_unpaid: float, les_remaining: float}
      */
+    /**
+     * Siswa lama (tanpa biaya pendaftaran dan aktivitas) yang memilih Termin tidak membayar DP:
+     * pembayaran pertamanya langsung Termin 1. Data lama yang sudah punya tahap DP tidak berubah.
+     */
+    public function noDownPayment(ClassEnrollment $enrollment): bool
+    {
+        return $enrollment->payment_scheme === 'Termin'
+            && (float) $enrollment->registration_fee <= 0
+            && (float) $enrollment->activity_fee <= 0
+            && ! $enrollment->packagePayments()->where('payment_stage', 'DP')->exists()
+            // Saat pendaftaran gabungan disimpan, program kedua dicatat lebih dulu dan boleh pakai DP.
+            // Setelah program pertama punya pembayaran, program kedua yang belum bayar langsung Termin 1.
+            && ! ClassEnrollment::query()
+                ->where('student_id', $enrollment->student_id)
+                ->where('id', '!=', $enrollment->id)
+                ->whereDate('enrollment_date', $enrollment->enrollment_date)
+                ->where(fn ($q) => $q->where('registration_fee', '>', 0)->orWhere('activity_fee', '>', 0))
+                ->whereDoesntHave('payments')
+                ->exists();
+    }
+
     public function terminLesShares(ClassEnrollment $enrollment, float $downPayment): array
     {
+        if ($this->noDownPayment($enrollment)) {
+            $downPayment = 0.0;
+        }
+
         $alloc = $this->allocate(
             $downPayment,
             (float) $enrollment->registration_fee,
@@ -350,6 +424,7 @@ class PaymentInstallmentService
 
         $les   = $alloc['les_remaining'];
         $count = $this->terminCountFor($enrollment);
+
         $base  = floor($les / $count);
 
         $shares = array_fill(0, $count, (float) $base);

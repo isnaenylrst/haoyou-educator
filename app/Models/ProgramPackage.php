@@ -24,13 +24,20 @@ class ProgramPackage extends Model
         'installment_price',
         'installment_count',
         'is_active',
+        'gabungan_kelompok',
+        'gabungan_harga',
+        'gabungan_cicilan',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
         'price' => 'decimal:2',
+        'installment_price' => 'decimal:2',
         'installment_count' => 'integer',
+        'gabungan_harga' => 'decimal:2',
+        'gabungan_cicilan' => 'decimal:2',
     ];
+
     public function category()
     {
         return $this->belongsTo(ProgramCategory::class, 'category_id');
@@ -40,6 +47,7 @@ class ProgramPackage extends Model
     {
         return $this->belongsTo(ProgramLevel::class, 'level_id');
     }
+
     public function program()
     {
         return $this->belongsTo(Program::class);

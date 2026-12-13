@@ -35,7 +35,7 @@
             <h1>Ubah Jadwal</h1>
             <p>
                 {{ $kelas->class_name }}
-                &middot; {{ $kelas->teacher?->name ?? 'Belum ada guru' }}
+                &middot; {{ $kelas->schedules->whereNull('effective_until')->map(fn ($sc) => $sc->day . ': ' . ($sc->teacher?->name ?? 'Belum ada guru') . ($sc->focus ? ' (' . $sc->focus . ')' : ''))->implode(', ') }}
                 @if ($kelas->level?->level_name)
                     &middot; Level {{ $kelas->level->level_name }}
                 @endif

@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\ClassEnrollment;
 use App\Models\Payment;
 use App\Models\ProgramCategory;
+use App\Models\ProgramPackage;
+use App\Services\PaketGabunganService;
 use App\Services\PaymentInstallmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -113,11 +115,18 @@ class PembayaranController extends Controller
                     'privatePackage',
                     'packagePayments:id,enrollment_id,payment_stage',
                 ])
-                ->when($request->payment_status === 'lunas', fn ($q) => $q->whereRaw(self::PAID_SQL . ' >= ' . self::BILL_SQL))
+                // Lunas = sisa 0 dan enrollment punya paket (tagihan Rp 0 karena program gratis tetap Lunas)
+                ->when($request->payment_status === 'lunas', fn ($q) => $q
+                    ->where(fn ($w) => $w->whereNotNull('class_enrollments.program_package_id')
+                        ->orWhereNotNull('class_enrollments.private_package_id')
+                        ->orWhereRaw(self::BILL_SQL . ' > 0'))
+                    ->whereRaw(self::PAID_SQL . ' >= ' . self::BILL_SQL))
                 ->when($request->payment_status === 'sebagian', fn ($q) => $q->whereRaw(
                     self::PAID_SQL . ' > 0 and ' . self::PAID_SQL . ' < ' . self::BILL_SQL
                 ))
-                ->when($request->payment_status === 'belum', fn ($q) => $q->whereRaw(self::PAID_SQL . ' = 0'))
+                ->when($request->payment_status === 'belum', fn ($q) => $q->whereRaw(
+                    self::PAID_SQL . ' = 0 and ' . self::BILL_SQL . ' > 0'
+                ))
                 // yang masih punya sisa tagihan tampil duluan
                 ->orderByRaw('(' . self::BILL_SQL . ' - ' . self::PAID_SQL . ' > 0) desc')
                 ->latest('id')
@@ -132,12 +141,71 @@ class PembayaranController extends Controller
                 $enrollment->next_amount = $next['amount'] ?? null;   // null = DP (nominal bebas)
                 $enrollment->next_min    = $next['min'] ?? null;
                 $enrollment->next_exact  = $next['exact'] ?? false;
+                $enrollment->bundle_partner_id = $this->bundlePartner($enrollment)?->id;
+            });
+
+            // Dua program sepaket tampil sebagai satu baris: tagihan, terbayar, sisa, status digabung
+            $onPage = $enrollments->getCollection()->pluck('id')->all();
+
+            $enrollments->getCollection()->each(function ($enrollment) use ($onPage) {
+                if (! $enrollment->bundle_partner_id) {
+                    return;
+                }
+
+                $partner = ClassEnrollment::with('programPackage')->find($enrollment->bundle_partner_id);
+
+                $enrollment->bundle_bill = (float) $this->payments->totalBillFor($enrollment) + (float) $this->payments->totalBillFor($partner);
+                $enrollment->bundle_paid = (float) $this->payments->totalPaid($enrollment) + (float) $this->payments->totalPaid($partner);
+                $enrollment->bundle_names = collect([$enrollment->programPackage?->package_name, $partner->programPackage?->package_name])
+                    ->filter()->implode(' + ');
+                $enrollment->bundle_label = '#' . $enrollment->id . ' + #' . $partner->id;
+                // baris pasangan yang id-nya lebih kecil disembunyikan kalau satu halaman
+                $enrollment->bundle_hide = $enrollment->id < $partner->id && in_array($partner->id, $onPage, true);
+            });
+
+            // Tombol invoice: pembayaran paket terakhir (baris gabungan: milik salah satu programnya)
+            $enrollments->getCollection()->each(function ($enrollment) {
+                $enrollment->invoice_payment_id = $enrollment->packagePayments->max('id');
+
+                if (! $enrollment->invoice_payment_id && $enrollment->bundle_partner_id) {
+                    $enrollment->invoice_payment_id = Payment::where('enrollment_id', $enrollment->bundle_partner_id)
+                        ->where('payment_type', Payment::TYPE_PACKAGE)->max('id');
+                }
             });
         } else {
             /* ---------- Tabel transaksi (semua jenis pembayaran) ---------- */
             $transactions = $this->transactionsQuery($request, $from, $to)
                 ->paginate(10)
                 ->withQueryString();
+
+            // Pembayaran gabungan (dua program, tanggal dan bukti sama) tampil satu baris dengan total keduanya
+            $page = $transactions->getCollection();
+
+            $page->each(function (Payment $p) use ($page) {
+                if ($p->payment_type !== Payment::TYPE_PACKAGE || ! $p->enrollment) {
+                    return;
+                }
+
+                $mate = $this->bundleMate($p->enrollment);
+                $twin = $mate ? $page->first(fn (Payment $o) => $o->id !== $p->id
+                    && $o->enrollment_id === $mate->id
+                    && $o->payment_type === Payment::TYPE_PACKAGE
+                    && $o->payment_date?->toDateString() === $p->payment_date?->toDateString()
+                    && $o->payment_proof_path === $p->payment_proof_path) : null;
+
+                if (! $twin) {
+                    return;
+                }
+
+                $p->bundle_amount    = (float) $p->amount_paid + (float) $twin->amount_paid;
+                $p->bundle_remaining = (float) $p->remaining_bill + (float) $twin->remaining_bill;
+                $p->bundle_paket     = collect([$p->enrollment->programPackage?->package_name, $twin->enrollment?->programPackage?->package_name])
+                    ->filter()->implode(' + ');
+                $p->bundle_stage     = $p->payment_stage === $twin->payment_stage
+                    ? $p->payment_stage : $p->payment_stage . ' & ' . $twin->payment_stage;
+                $p->bundle_label     = '#' . $p->enrollment_id . ' + #' . $twin->enrollment_id;
+                $p->bundle_hide      = $p->id < $twin->id;
+            });
         }
 
         /* ---------- Kartu statistik ----------
@@ -146,14 +214,17 @@ class PembayaranController extends Controller
            Terkumpul: semua jenis pembayaran (paket + biaya tambahan) menurut tanggal bayar,
            mengikuti filter cari dan jenis. */
         $rows = $this->scopedEnrollments($request, $from, $to)
-            ->select('class_enrollments.id', 'class_enrollments.student_id')
+            ->select('class_enrollments.id', 'class_enrollments.student_id',
+                     'class_enrollments.program_package_id', 'class_enrollments.private_package_id')
             ->selectRaw(self::BILL_SQL . ' as total_bill')
             ->selectRaw(self::PAID_SQL . ' as total_paid')
             ->get();
 
         $unpaidRows = $rows->filter(fn ($e) => $e->total_bill - $e->total_paid > 0);
 
-        $paidCount   = $rows->filter(fn ($e) => $e->total_bill > 0 && $e->total_bill - $e->total_paid <= 0)->count();
+        // Lunas = sisa 0 dan punya paket (tagihan Rp 0 karena program gratis tetap dihitung lunas)
+        $paidCount   = $rows->filter(fn ($e) => ($e->total_bill > 0 || $e->program_package_id || $e->private_package_id)
+                                                && $e->total_bill - $e->total_paid <= 0)->count();
         $outstanding = $unpaidRows->sum(fn ($e) => $e->total_bill - $e->total_paid);
         $unpaidCount = $unpaidRows->pluck('student_id')->unique()->count();
 
@@ -188,22 +259,36 @@ class PembayaranController extends Controller
     {
         $enrollment->load(['student:id,name', 'programPackage', 'privatePackage']);
 
-        $payments = $enrollment->payments()
+        $mate = $this->bundleMate($enrollment);
+        $mate?->load(['programPackage']);
+
+        $all = $mate ? [$enrollment, $mate] : [$enrollment];
+
+        $payments = Payment::query()
+            ->whereIn('enrollment_id', collect($all)->pluck('id'))
             ->orderBy('payment_date')
             ->orderBy('id')
             ->get();
 
+        $nameOf = fn (ClassEnrollment $e) => $e->programPackage?->package_name ?? $e->privatePackage?->package_name;
+        $sum    = fn (callable $f) => collect($all)->sum(fn ($e) => (float) ($f($e) ?? 0));
+
+        $isPaid = collect($all)->every(fn ($e) => $this->payments->totalBillFor($e) !== null && $this->payments->isFullyPaid($e));
+
         return response()->json([
             'student_name' => $enrollment->student?->name,
-            'package_name' => $enrollment->programPackage?->package_name
-                ?? $enrollment->privatePackage?->package_name,
-            'total_bill'   => $this->payments->totalBillFor($enrollment),
-            'total_paid'   => $this->payments->totalPaid($enrollment),
-            'remaining'    => $this->payments->remainingBill($enrollment),
+            'package_name' => collect($all)->map($nameOf)->filter()->implode(' + '),
+            'is_bundle'    => (bool) $mate,
+            'total_bill'   => $sum(fn ($e) => $this->payments->totalBillFor($e)),
+            'total_paid'   => $sum(fn ($e) => $this->payments->totalPaid($e)),
+            'remaining'    => $sum(fn ($e) => $this->payments->remainingBill($e)),
+            'is_paid'      => $isPaid,
             'next_payment' => $this->payments->nextPayment($enrollment),
             'payments' => $payments->map(fn (Payment $p) => [
                 'id'             => $p->id,
+                'program'        => $nameOf(collect($all)->firstWhere('id', $p->enrollment_id) ?? $enrollment),
                 'invoice_number' => $p->invoice_number,
+                'invoice_url'    => route('admin.pembayaran.invoice', $p),
                 'payment_type'   => $p->payment_type,
                 'stage'          => $p->payment_stage,
                 'amount_paid'    => (float) $p->amount_paid,
@@ -377,6 +462,169 @@ class PembayaranController extends Controller
             ->with('success', $after <= 0
                 ? 'Pembayaran ' . $enrollment->student?->name . ' sudah lunas.'
                 : 'Pembayaran dicatat. Sisa tagihan Rp ' . number_format($after, 0, ',', '.') . '.');
+    }
+
+    /* ============================================================
+       BAYAR GABUNGAN: dua program sepaket dibayar dengan satu nominal dan satu bukti
+    ============================================================ */
+
+    /** Pendaftaran lain milik siswa yang sama, satu kelompok gabungan, dan masih punya sisa. Null kalau bukan tepat satu. */
+    private function bundlePartner(ClassEnrollment $enrollment): ?ClassEnrollment
+    {
+        if (! $enrollment->program_package_id || $enrollment->private_package_id) {
+            return null;
+        }
+
+        if (blank(ProgramPackage::find($enrollment->program_package_id)?->gabungan_kelompok)) {
+            return null;
+        }
+
+        $partners = ClassEnrollment::query()
+            ->where('student_id', $enrollment->student_id)
+            ->where('id', '!=', $enrollment->id)
+            ->whereIn('program_package_id', app(PaketGabunganService::class)->idSetara($enrollment->program_package_id))
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->get()
+            ->filter(fn ($e) => $this->payments->totalBillFor($e) !== null && ! $this->payments->isFullyPaid($e));
+
+        return $partners->count() === 1 ? $partners->first() : null;
+    }
+
+    /** Pasangan satu kelompok gabungan untuk tampilan riwayat dan transaksi (tidak peduli sudah lunas atau belum). */
+    private function bundleMate(ClassEnrollment $enrollment): ?ClassEnrollment
+    {
+        if (! $enrollment->program_package_id || $enrollment->private_package_id) {
+            return null;
+        }
+
+        if (blank(ProgramPackage::find($enrollment->program_package_id)?->gabungan_kelompok)) {
+            return null;
+        }
+
+        $mates = ClassEnrollment::query()
+            ->where('student_id', $enrollment->student_id)
+            ->where('id', '!=', $enrollment->id)
+            ->whereIn('program_package_id', app(PaketGabunganService::class)->idSetara($enrollment->program_package_id))
+            ->whereIn('status', ['Active', 'Waiting Class'])
+            ->whereDate('enrollment_date', $enrollment->enrollment_date)
+            ->get();
+
+        return $mates->count() === 1 ? $mates->first() : null;
+    }
+
+    /** Pembayaran berikutnya kedua program; null kalau salah satunya belum bisa dibayar gabungan (mis. belum ada DP). */
+    private function bundleNext(ClassEnrollment $a, ClassEnrollment $b): ?array
+    {
+        $na = $this->payments->nextPayment($a);
+        $nb = $this->payments->nextPayment($b);
+
+        if (empty($na['exact']) || empty($nb['exact'])) {
+            return null;
+        }
+
+        $sum = round((float) $na['amount'] + (float) $nb['amount'], 2);
+
+        return [
+            'stage'     => $na['stage'] === $nb['stage'] ? $na['stage'] : $na['stage'] . ' & ' . $nb['stage'],
+            'exact'     => true,
+            'amount'    => $sum,
+            'min'       => $sum,
+            'max'       => $sum,
+            'remaining' => round((float) $this->payments->remainingBill($a) + (float) $this->payments->remainingBill($b), 2),
+            'a'         => $na,
+            'b'         => $nb,
+        ];
+    }
+
+    public function settleBundleForm(ClassEnrollment $enrollment)
+    {
+        abort_if($enrollment->status === 'Cancelled', 404);
+
+        $partner = $this->bundlePartner($enrollment);
+
+        if (! $partner) {
+            return redirect()->route('admin.pembayaran.settle', $enrollment);
+        }
+
+        $next = $this->bundleNext($enrollment, $partner);
+
+        if (! $next) {
+            return redirect()->route('admin.pembayaran')
+                ->with('error', 'Bayar gabungan hanya untuk termin lanjutan. Salah satu program belum punya pembayaran pertama (DP), catat lewat baris masing-masing.');
+        }
+
+        $enrollment->loadMissing(['student.currentLevel', 'programPackage.program', 'class.programPackage']);
+        $partner->loadMissing(['programPackage.program']);
+
+        $total = (float) $this->payments->totalBillFor($enrollment) + (float) $this->payments->totalBillFor($partner);
+        $paid  = (float) $this->payments->totalPaid($enrollment) + (float) $this->payments->totalPaid($partner);
+
+        return view('admin.calon-siswa.convert', [
+            'step'           => 2,
+            'personName'     => $enrollment->student?->name,
+            'personLabel'    => 'Siswa',
+            'eyebrow'        => 'Pembayaran Gabungan:',
+            'subtitle'       => 'Satu pembayaran untuk dua program (' . $next['stage'] . ').',
+            'formAction'     => route('admin.pembayaran.settle.bundle.store', $enrollment),
+            'backUrl'        => route('admin.pembayaran'),
+            'cancelUrl'      => route('admin.pembayaran'),
+            'package'        => $enrollment->programPackage,
+            'secondPackage'  => $partner->programPackage,
+            'isPrivate'      => false,
+            'totalBill'      => $next['remaining'],
+            'canInstallment' => true,
+            'settlement'     => ['total' => $total, 'paid' => $paid, 'remaining' => $next['remaining']],
+            'nextPayment'    => $next,
+            'stepLabels'     => [1 => 'Pembayaran & Bukti', 2 => 'Invoice & Formulir'],
+            'stepDisplay'    => 1,
+        ]);
+    }
+
+    public function settleBundleStore(Request $request, ClassEnrollment $enrollment)
+    {
+        abort_if($enrollment->status === 'Cancelled', 404);
+
+        $partner = $this->bundlePartner($enrollment) ?? abort(422, 'Program pasangan tidak ditemukan.');
+        $next    = $this->bundleNext($enrollment, $partner)
+            ?? throw ValidationException::withMessages(['amount_paid' => 'Salah satu program belum bisa dibayar gabungan.']);
+
+        $data = $request->validate([
+            'amount_paid'    => ['required', 'numeric', 'min:1'],
+            'payment_method' => ['required', Rule::in(self::METHODS)],
+            'payment_date'   => ['required', 'date', 'before_or_equal:today'],
+            'proof'          => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
+        ]);
+
+        if (abs((float) $data['amount_paid'] - $next['amount']) > 0.01) {
+            throw ValidationException::withMessages([
+                'amount_paid' => 'Nominal harus Rp ' . number_format($next['amount'], 0, ',', '.') . ' (' . $next['stage'] . ' kedua program).',
+            ]);
+        }
+
+        $proofPath = $request->file('proof')->store('payment-proofs', 'public');
+
+        try {
+            DB::transaction(function () use ($enrollment, $partner, $next, $data, $proofPath) {
+                foreach ([[$enrollment, $next['a']], [$partner, $next['b']]] as [$e, $n]) {
+                    $this->payments->recordPayment(
+                        $e, $n['stage'], (float) $n['amount'],
+                        $data['payment_method'], $data['payment_date'], $proofPath
+                    );
+                }
+            });
+        } catch (\Throwable $e) {
+            Storage::disk('public')->delete($proofPath);
+            throw $e;
+        }
+
+        return redirect()
+            ->route('admin.siswa.continue.done', [
+                $enrollment->student_id,
+                $enrollment,
+                'jenis' => 'pelunasan',
+                'dari'  => 'pembayaran',
+            ])
+            ->with('success', 'Pembayaran gabungan ' . $enrollment->student?->name . ' dicatat untuk dua program.');
     }
 
     /* ============================================================

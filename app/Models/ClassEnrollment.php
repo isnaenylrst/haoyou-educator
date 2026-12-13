@@ -31,6 +31,7 @@ class ClassEnrollment extends Model
         'form_manual',
         'is_additional_program',
         'status',
+        'admin_note',
     ];
 
     protected $casts = [

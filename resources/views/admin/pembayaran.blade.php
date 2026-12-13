@@ -174,17 +174,25 @@
 
                 <tbody>
                     @forelse ($enrollments as $enrollment)
+                        @if (! empty($enrollment->bundle_hide))
+                            @continue
+                        @endif
                         @php
-                            $bill      = (float) $enrollment->total_bill;
-                            $paid      = (float) $enrollment->total_paid;
+                            $isBundle  = ! empty($enrollment->bundle_partner_id) && isset($enrollment->bundle_bill);
+                            $bill      = $isBundle ? (float) $enrollment->bundle_bill : (float) $enrollment->total_bill;
+                            $paid      = $isBundle ? (float) $enrollment->bundle_paid : (float) $enrollment->total_paid;
                             $remaining = max($bill - $paid, 0);
-                            $percent   = $bill > 0 ? min(100, round($paid / $bill * 100)) : 0;
                             $isPrivate = ! is_null($enrollment->private_package_id);
-                            $packageName = $enrollment->programPackage?->package_name
-                                ?? $enrollment->privatePackage?->package_name
-                                ?? '-';
+                            $hasPackage = $enrollment->program_package_id || $enrollment->private_package_id;
+                            $isLunas   = $remaining <= 0 && ($bill > 0 || $hasPackage);
+                            $percent   = $bill > 0 ? min(100, round($paid / $bill * 100)) : ($isLunas ? 100 : 0);
+                            $packageName = $isBundle
+                                ? $enrollment->bundle_names
+                                : ($enrollment->programPackage?->package_name
+                                    ?? $enrollment->privatePackage?->package_name
+                                    ?? '-');
 
-                            if ($bill > 0 && $remaining <= 0) {
+                            if ($isLunas) {
                                 [$statusLabel, $statusClass] = ['Lunas', 'badge-completed'];
                             } elseif ($paid > 0) {
                                 [$statusLabel, $statusClass] = ['Sebagian', 'badge-warm'];
@@ -198,7 +206,7 @@
                                     <div class="avatar-sm">{{ strtoupper(substr($enrollment->student?->name ?? '?', 0, 1)) }}</div>
                                     <div>
                                         <div class="cand-name">{{ $enrollment->student?->name ?? '-' }}</div>
-                                        <div class="cand-sub">Enrollment #{{ $enrollment->id }}</div>
+                                        <div class="cand-sub">{{ $isBundle ? 'Gabungan ' . $enrollment->bundle_label : 'Enrollment #' . $enrollment->id }}</div>
                                     </div>
                                 </div>
                             </td>
@@ -217,7 +225,7 @@
 
                             <td class="money" style="text-align: center; vertical-align: middle;">
                                 {{ $rupiah($paid) }}
-                                <div class="pay-progress {{ $remaining > 0 ? 'is-partial' : '' }}">
+                                <div class="pay-progress {{ $isLunas ? '' : 'is-partial' }}">
                                     <span style="width: {{ $percent }}%;"></span>
                                 </div>
                             </td>
@@ -239,7 +247,26 @@
                                         <i class="fa-solid fa-clock-rotate-left"></i>
                                     </button>
 
-                                    @if ($remaining > 0)
+                                    @if (! empty($enrollment->invoice_payment_id))
+                                        <a class="icon-btn" target="_blank" rel="noopener"
+                                           title="{{ $isBundle ? 'Invoice gabungan (2 program)' : 'Invoice' }}"
+                                           href="{{ route('admin.pembayaran.invoice', $enrollment->invoice_payment_id) }}">
+                                            <i class="fa-solid fa-file-invoice"></i>
+                                        </a>
+                                    @else
+                                        <span class="icon-btn is-disabled" title="Belum ada pembayaran, invoice belum tersedia">
+                                            <i class="fa-solid fa-file-invoice"></i>
+                                        </span>
+                                    @endif
+
+                                    @if ($remaining > 0 && ! empty($enrollment->bundle_partner_id))
+                                        <a class="icon-btn convert" title="Bayar gabungan (2 program)"
+                                           href="{{ route('admin.pembayaran.settle.bundle', $enrollment) }}">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </a>
+                                    @endif
+
+                                    @if ($remaining > 0 && ! $isBundle)
                                         <a class="icon-btn convert" title="Catat pembayaran lanjutan"
                                            href="{{ route('admin.pembayaran.settle', $enrollment) }}">
                                             <i class="fa-solid fa-money-bill-wave"></i>
@@ -266,13 +293,18 @@
                         <th>Siswa</th>
                         <th>Pembayaran</th>
                         <th>Nominal / Metode</th>
+                        <th style="text-align:center;">Status</th>
                         <th width="120" style="text-align:center;">Aksi</th>
                     </tr>
                 </thead>
 
                 <tbody>
                     @forelse ($transactions as $p)
+                        @if (! empty($p->bundle_hide))
+                            @continue
+                        @endif
                         @php
+                            $isBundleTx = isset($p->bundle_amount);
                             [$jenis, $jenisClass] = match ($p->payment_type) {
                                 'Replacement' => ['Kelas Pengganti', 'is-replacement'],
                                 'Home Visit'  => ['Home Visit', 'is-homevisit'],
@@ -281,6 +313,12 @@
                             $paket = $p->enrollment?->programPackage?->package_name
                                 ?? $p->enrollment?->privatePackage?->package_name
                                 ?? '-';
+
+                            // Pembayaran paket: lunas kalau enrollment-nya sudah tanpa sisa (termasuk data lama).
+                            $rowLunas = ($p->payment_type === 'Package' && $p->enrollment)
+                                ? app(\App\Services\PaymentInstallmentService::class)->isFullyPaid($p->enrollment)
+                                : false;
+                            $rowLunas = $rowLunas || $p->status === 'Paid' || (float) $p->remaining_bill <= 0;
                         @endphp
                         <tr>
                             <td>
@@ -290,22 +328,34 @@
 
                             <td>
                                 <div class="cand-name">{{ $p->enrollment?->student?->name ?? '-' }}</div>
-                                <div class="cand-sub">Enrollment #{{ $p->enrollment_id }}</div>
+                                <div class="cand-sub">{{ $isBundleTx ? 'Gabungan ' . $p->bundle_label : 'Enrollment #' . $p->enrollment_id }}</div>
                             </td>
 
                             <td>
-                                {{ $p->payment_stage ?? '-' }}
+                                {{ $isBundleTx ? $p->bundle_stage : ($p->payment_stage ?? '-') }}
                                 <span class="pay-type-tag {{ $jenisClass }}">{{ $jenis }}</span>
-                                <div class="cand-sub">{{ $paket }}</div>
+                                <div class="cand-sub">{{ $isBundleTx ? $p->bundle_paket : $paket }}</div>
                             </td>
 
                             <td>
-                                <div class="money-main">{{ $rupiah($p->amount_paid) }}</div>
+                                <div class="money-main">{{ $rupiah($isBundleTx ? $p->bundle_amount : $p->amount_paid) }}</div>
                                 <div class="cand-sub">{{ $p->payment_method ?? '-' }}</div>
                             </td>
 
                             <td style="text-align: center; vertical-align: middle;">
+                                @if ($rowLunas)
+                                    <span class="badge badge-completed"><span class="badge-dot"></span> Lunas</span>
+                                @else
+                                    <span class="badge badge-warm"><span class="badge-dot"></span> Sisa {{ $rupiah($isBundleTx ? $p->bundle_remaining : $p->remaining_bill) }}</span>
+                                @endif
+                            </td>
+
+                            <td style="text-align: center; vertical-align: middle;">
                                 <div class="row-actions" style="display: flex; justify-content: center; align-items: center;">
+                                    <a href="{{ route('admin.pembayaran.invoice', $p) }}" target="_blank" rel="noopener"
+                                       class="icon-btn" title="{{ $isBundleTx ? 'Invoice gabungan (2 program)' : 'Invoice' }}">
+                                        <i class="fa-solid fa-file-invoice"></i>
+                                    </a>
                                     @if ($p->payment_proof_path)
                                         @php
                                             $isPdf = str_ends_with(strtolower($p->payment_proof_path), '.pdf');
@@ -325,7 +375,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" style="text-align:center;padding:50px;color:#888;">
+                            <td colspan="6" style="text-align:center;padding:50px;color:#888;">
                                 Belum ada transaksi pada periode ini.
                             </td>
                         </tr>
@@ -416,6 +466,7 @@
                             <th>Nominal</th>
                             <th>Metode</th>
                             <th>Invoice</th>
+                            <th>Status</th>
                             <th>Bukti</th>
                         </tr>
                     </thead>
@@ -514,7 +565,7 @@
         const overlay = document.getElementById('historyModalOverlay');
         const rows = document.getElementById('history_rows');
 
-        rows.innerHTML = '<tr><td colspan="6" class="history-empty">Memuat...</td></tr>';
+        rows.innerHTML = '<tr><td colspan="7" class="history-empty">Memuat...</td></tr>';
         overlay.classList.add('open');
 
         fetch(`/admin/pembayaran/${id}`, { headers: { 'Accept': 'application/json' } })
@@ -527,7 +578,7 @@
                 document.getElementById('history_remaining').textContent = rupiah(data.remaining);
 
                 if (!data.payments.length) {
-                    rows.innerHTML = '<tr><td colspan="6" class="history-empty">Belum ada pembayaran.</td></tr>';
+                    rows.innerHTML = '<tr><td colspan="7" class="history-empty">Belum ada pembayaran.</td></tr>';
                     return;
                 }
 
@@ -535,6 +586,7 @@
                     <tr>
                         <td>
                             <strong>${p.stage ?? '-'}</strong>
+                            ${data.is_bundle && p.program ? `<div class="cand-sub">${p.program}</div>` : ''}
                             <div style="margin-top:4px;">
                                 <span class="badge ${p.payment_type === 'Package' ? 'bg-primary' : 'bg-info'}">
                                     ${PAYMENT_TYPE_LABEL[p.payment_type] ?? p.payment_type ?? '-'}
@@ -544,7 +596,10 @@
                         <td>${p.date ?? '-'}</td>
                         <td>${rupiah(p.amount_paid)}</td>
                         <td>${p.method ?? '-'}</td>
-                        <td>${p.invoice_number ?? '-'}</td>
+                        <td>${p.invoice_url ? `<a href="${p.invoice_url}" target="_blank" rel="noopener">${p.invoice_number ?? 'Invoice'}</a>` : (p.invoice_number ?? '-')}</td>
+                        <td>${((p.payment_type === 'Package' && data.is_paid) || p.status === 'Paid' || Number(p.remaining_bill) <= 0)
+                            ? '<span class="badge badge-completed">Lunas</span>'
+                            : '<span class="badge badge-warm">Sisa ' + rupiah(p.remaining_bill) + '</span>'}</td>
                         <td>${p.proof_url
                             ? `<a href="${p.proof_url}" target="_blank" rel="noopener">Lihat</a>`
                             : '-'}</td>
@@ -552,7 +607,7 @@
                 `).join('');
             })
             .catch(() => {
-                rows.innerHTML = '<tr><td colspan="6" class="history-empty">Gagal memuat riwayat.</td></tr>';
+                rows.innerHTML = '<tr><td colspan="7" class="history-empty">Gagal memuat riwayat.</td></tr>';
             });
     }
 

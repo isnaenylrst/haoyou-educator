@@ -14,6 +14,8 @@ class ClassSchedule extends Model
 
     protected $fillable = [
         'class_id',
+        'teacher_id',
+        'focus',
         'day',
         'start_time',
         'end_time',
@@ -32,6 +34,11 @@ class ClassSchedule extends Model
     public function class()
     {
         return $this->belongsTo(ClassModel::class, 'class_id');
+    }
+
+    public function teacher()
+    {
+        return $this->belongsTo(Teacher::class, 'teacher_id');
     }
 
     public function teachingJournals()
