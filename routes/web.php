@@ -1302,6 +1302,10 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('pembayaran.settle');
         Route::post('/pembayaran/{enrollment}/lanjutan', [PembayaranController::class, 'settleStore'])
             ->name('pembayaran.settle.store');
+        Route::get('/pembayaran/{enrollment}/gabungan', [PembayaranController::class, 'settleBundleForm'])
+            ->name('pembayaran.settle.bundle');
+        Route::post('/pembayaran/{enrollment}/gabungan', [PembayaranController::class, 'settleBundleStore'])
+            ->name('pembayaran.settle.bundle.store');
     });
 
     // INVOICE

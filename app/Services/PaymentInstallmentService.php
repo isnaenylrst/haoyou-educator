@@ -272,6 +272,22 @@ class PaymentInstallmentService
 
         $first = $enrollment->packagePayments()->orderBy('id')->first();
 
+        // Siswa lama + Termin: tanpa DP, langsung Termin 1
+        if (! $first && $this->noDownPayment($enrollment)) {
+            $row = $this->terminPlan($enrollment, 0.0)[0] ?? null;
+
+            if ($row) {
+                return [
+                    'stage'     => $row['stage'],
+                    'exact'     => true,
+                    'amount'    => round($row['amount'], 2),
+                    'min'       => round($row['amount'], 2),
+                    'max'       => round($row['amount'], 2),
+                    'remaining' => $remaining,
+                ];
+            }
+        }
+
         // Belum ada pembayaran: DP, nominal manual
         if (! $first) {
             $min = $this->minimumDownPayment(
@@ -371,8 +387,33 @@ class PaymentInstallmentService
      *
      * @return array{shares: array<int,float>, activity_unpaid: float, les_remaining: float}
      */
+    /**
+     * Siswa lama (tanpa biaya pendaftaran dan aktivitas) yang memilih Termin tidak membayar DP:
+     * pembayaran pertamanya langsung Termin 1. Data lama yang sudah punya tahap DP tidak berubah.
+     */
+    public function noDownPayment(ClassEnrollment $enrollment): bool
+    {
+        return $enrollment->payment_scheme === 'Termin'
+            && (float) $enrollment->registration_fee <= 0
+            && (float) $enrollment->activity_fee <= 0
+            && ! $enrollment->packagePayments()->where('payment_stage', 'DP')->exists()
+            // Saat pendaftaran gabungan disimpan, program kedua dicatat lebih dulu dan boleh pakai DP.
+            // Setelah program pertama punya pembayaran, program kedua yang belum bayar langsung Termin 1.
+            && ! ClassEnrollment::query()
+                ->where('student_id', $enrollment->student_id)
+                ->where('id', '!=', $enrollment->id)
+                ->whereDate('enrollment_date', $enrollment->enrollment_date)
+                ->where(fn ($q) => $q->where('registration_fee', '>', 0)->orWhere('activity_fee', '>', 0))
+                ->whereDoesntHave('payments')
+                ->exists();
+    }
+
     public function terminLesShares(ClassEnrollment $enrollment, float $downPayment): array
     {
+        if ($this->noDownPayment($enrollment)) {
+            $downPayment = 0.0;
+        }
+
         $alloc = $this->allocate(
             $downPayment,
             (float) $enrollment->registration_fee,
@@ -383,6 +424,7 @@ class PaymentInstallmentService
 
         $les   = $alloc['les_remaining'];
         $count = $this->terminCountFor($enrollment);
+
         $base  = floor($les / $count);
 
         $shares = array_fill(0, $count, (float) $base);

@@ -343,6 +343,7 @@ class ProgramLevelController extends Controller
             'price'            => (float) $package->price,
             'installment_price' => $package->installment_price !== null ? (float) $package->installment_price : null,
             'installment_count' => $package->installment_count,
+            'gabungan_kelompok' => $package->gabungan_kelompok,
             'is_active'        => (bool) $package->is_active,
         ]);
     }
@@ -387,6 +388,7 @@ class ProgramLevelController extends Controller
             'price'            => ['required', 'numeric', 'min:0'],
             'installment_price' => ['nullable', 'numeric', 'min:0'],
             'installment_count' => ['nullable', 'integer', 'min:2', 'max:' . \App\Services\PaymentInstallmentService::TERMIN_MAX],
+            'gabungan_kelompok' => ['nullable', 'string', 'max:50'],
             'is_active'        => ['nullable', 'boolean'],
         ]);
 

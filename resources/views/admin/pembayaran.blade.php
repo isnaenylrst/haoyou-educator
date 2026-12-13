@@ -174,17 +174,23 @@
 
                 <tbody>
                     @forelse ($enrollments as $enrollment)
+                        @if (! empty($enrollment->bundle_hide))
+                            @continue
+                        @endif
                         @php
-                            $bill      = (float) $enrollment->total_bill;
-                            $paid      = (float) $enrollment->total_paid;
+                            $isBundle  = ! empty($enrollment->bundle_partner_id) && isset($enrollment->bundle_bill);
+                            $bill      = $isBundle ? (float) $enrollment->bundle_bill : (float) $enrollment->total_bill;
+                            $paid      = $isBundle ? (float) $enrollment->bundle_paid : (float) $enrollment->total_paid;
                             $remaining = max($bill - $paid, 0);
                             $isPrivate = ! is_null($enrollment->private_package_id);
                             $hasPackage = $enrollment->program_package_id || $enrollment->private_package_id;
                             $isLunas   = $remaining <= 0 && ($bill > 0 || $hasPackage);
                             $percent   = $bill > 0 ? min(100, round($paid / $bill * 100)) : ($isLunas ? 100 : 0);
-                            $packageName = $enrollment->programPackage?->package_name
-                                ?? $enrollment->privatePackage?->package_name
-                                ?? '-';
+                            $packageName = $isBundle
+                                ? $enrollment->bundle_names
+                                : ($enrollment->programPackage?->package_name
+                                    ?? $enrollment->privatePackage?->package_name
+                                    ?? '-');
 
                             if ($isLunas) {
                                 [$statusLabel, $statusClass] = ['Lunas', 'badge-completed'];
@@ -200,7 +206,7 @@
                                     <div class="avatar-sm">{{ strtoupper(substr($enrollment->student?->name ?? '?', 0, 1)) }}</div>
                                     <div>
                                         <div class="cand-name">{{ $enrollment->student?->name ?? '-' }}</div>
-                                        <div class="cand-sub">Enrollment #{{ $enrollment->id }}</div>
+                                        <div class="cand-sub">{{ $isBundle ? 'Gabungan ' . $enrollment->bundle_label : 'Enrollment #' . $enrollment->id }}</div>
                                     </div>
                                 </div>
                             </td>
@@ -241,7 +247,26 @@
                                         <i class="fa-solid fa-clock-rotate-left"></i>
                                     </button>
 
-                                    @if ($remaining > 0)
+                                    @if (! empty($enrollment->invoice_payment_id))
+                                        <a class="icon-btn" target="_blank" rel="noopener"
+                                           title="{{ $isBundle ? 'Invoice gabungan (2 program)' : 'Invoice' }}"
+                                           href="{{ route('admin.pembayaran.invoice', $enrollment->invoice_payment_id) }}">
+                                            <i class="fa-solid fa-file-invoice"></i>
+                                        </a>
+                                    @else
+                                        <span class="icon-btn is-disabled" title="Belum ada pembayaran, invoice belum tersedia">
+                                            <i class="fa-solid fa-file-invoice"></i>
+                                        </span>
+                                    @endif
+
+                                    @if ($remaining > 0 && ! empty($enrollment->bundle_partner_id))
+                                        <a class="icon-btn convert" title="Bayar gabungan (2 program)"
+                                           href="{{ route('admin.pembayaran.settle.bundle', $enrollment) }}">
+                                            <i class="fa-solid fa-layer-group"></i>
+                                        </a>
+                                    @endif
+
+                                    @if ($remaining > 0 && ! $isBundle)
                                         <a class="icon-btn convert" title="Catat pembayaran lanjutan"
                                            href="{{ route('admin.pembayaran.settle', $enrollment) }}">
                                             <i class="fa-solid fa-money-bill-wave"></i>
@@ -275,7 +300,11 @@
 
                 <tbody>
                     @forelse ($transactions as $p)
+                        @if (! empty($p->bundle_hide))
+                            @continue
+                        @endif
                         @php
+                            $isBundleTx = isset($p->bundle_amount);
                             [$jenis, $jenisClass] = match ($p->payment_type) {
                                 'Replacement' => ['Kelas Pengganti', 'is-replacement'],
                                 'Home Visit'  => ['Home Visit', 'is-homevisit'],
@@ -299,17 +328,17 @@
 
                             <td>
                                 <div class="cand-name">{{ $p->enrollment?->student?->name ?? '-' }}</div>
-                                <div class="cand-sub">Enrollment #{{ $p->enrollment_id }}</div>
+                                <div class="cand-sub">{{ $isBundleTx ? 'Gabungan ' . $p->bundle_label : 'Enrollment #' . $p->enrollment_id }}</div>
                             </td>
 
                             <td>
-                                {{ $p->payment_stage ?? '-' }}
+                                {{ $isBundleTx ? $p->bundle_stage : ($p->payment_stage ?? '-') }}
                                 <span class="pay-type-tag {{ $jenisClass }}">{{ $jenis }}</span>
-                                <div class="cand-sub">{{ $paket }}</div>
+                                <div class="cand-sub">{{ $isBundleTx ? $p->bundle_paket : $paket }}</div>
                             </td>
 
                             <td>
-                                <div class="money-main">{{ $rupiah($p->amount_paid) }}</div>
+                                <div class="money-main">{{ $rupiah($isBundleTx ? $p->bundle_amount : $p->amount_paid) }}</div>
                                 <div class="cand-sub">{{ $p->payment_method ?? '-' }}</div>
                             </td>
 
@@ -317,12 +346,16 @@
                                 @if ($rowLunas)
                                     <span class="badge badge-completed"><span class="badge-dot"></span> Lunas</span>
                                 @else
-                                    <span class="badge badge-warm"><span class="badge-dot"></span> Sisa {{ $rupiah($p->remaining_bill) }}</span>
+                                    <span class="badge badge-warm"><span class="badge-dot"></span> Sisa {{ $rupiah($isBundleTx ? $p->bundle_remaining : $p->remaining_bill) }}</span>
                                 @endif
                             </td>
 
                             <td style="text-align: center; vertical-align: middle;">
                                 <div class="row-actions" style="display: flex; justify-content: center; align-items: center;">
+                                    <a href="{{ route('admin.pembayaran.invoice', $p) }}" target="_blank" rel="noopener"
+                                       class="icon-btn" title="{{ $isBundleTx ? 'Invoice gabungan (2 program)' : 'Invoice' }}">
+                                        <i class="fa-solid fa-file-invoice"></i>
+                                    </a>
                                     @if ($p->payment_proof_path)
                                         @php
                                             $isPdf = str_ends_with(strtolower($p->payment_proof_path), '.pdf');
@@ -553,6 +586,7 @@
                     <tr>
                         <td>
                             <strong>${p.stage ?? '-'}</strong>
+                            ${data.is_bundle && p.program ? `<div class="cand-sub">${p.program}</div>` : ''}
                             <div style="margin-top:4px;">
                                 <span class="badge ${p.payment_type === 'Package' ? 'bg-primary' : 'bg-info'}">
                                     ${PAYMENT_TYPE_LABEL[p.payment_type] ?? p.payment_type ?? '-'}
@@ -562,7 +596,7 @@
                         <td>${p.date ?? '-'}</td>
                         <td>${rupiah(p.amount_paid)}</td>
                         <td>${p.method ?? '-'}</td>
-                        <td>${p.invoice_number ?? '-'}</td>
+                        <td>${p.invoice_url ? `<a href="${p.invoice_url}" target="_blank" rel="noopener">${p.invoice_number ?? 'Invoice'}</a>` : (p.invoice_number ?? '-')}</td>
                         <td>${((p.payment_type === 'Package' && data.is_paid) || p.status === 'Paid' || Number(p.remaining_bill) <= 0)
                             ? '<span class="badge badge-completed">Lunas</span>'
                             : '<span class="badge badge-warm">Sisa ' + rupiah(p.remaining_bill) + '</span>'}</td>

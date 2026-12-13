@@ -166,11 +166,41 @@
                             </div>
                         </div>
 
-                        {{-- Blok Program Reguler --}}
+                        {{-- Blok Program Reguler. Urutan: centang 2 program > Level > Package & Kelas > Package & Kelas kedua --}}
                         <div class="form-grid" id="program-package-block"
                              style="display: {{ $defaultPackageType === 'program' ? 'grid' : 'none' }};">
 
+                            {{-- Daftarkan 2 program sekaligus (opsional, hanya paket satu kelompok gabungan) --}}
                             <div class="form-field full">
+                                <label>
+                                    <input type="checkbox" id="second_program_toggle" onchange="toggleSecondProgram()"
+                                           {{ old('program_package_id_2', $draft['program_package_id_2'] ?? '') ? 'checked' : '' }}>
+                                    Daftarkan 2 program sekaligus
+                                </label>
+                            </div>
+
+                            {{-- Level --}}
+                            <div class="form-field full">
+                                <label>Level *</label>
+                                <select name="level_id" id="level_id" onchange="onLevelChange()">
+                                    <option value="">Pilih Level</option>
+                                    @foreach ($levels as $level)
+                                        @php
+                                            $levelRecommended = $recommendedCategory && $level->category_name === $recommendedCategory;
+                                        @endphp
+                                        <option value="{{ $level->id }}" data-category-id="{{ $level->category_id }}" data-program-id="{{ $level->program_id }}">
+                                            {{ $level->category_name ? $level->category_name . ' - ' : '' }}{{ $level->level_name }}{{ $levelRecommended ? ' - ⭐ Direkomendasikan' : '' }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <p class="form-section-note" style="margin-top: 4px;">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    Pilih level dulu, daftar Program Package menyesuaikan level ini
+                                </p>
+                            </div>
+
+                            {{-- Program Package & Kelas (pertama) --}}
+                            <div class="form-field">
                                 <label>Program Package *</label>
                                 <select name="program_package_id" id="program_package_id" onchange="onProgramPackageChange()">
                                     <option value="">Pilih Package</option>
@@ -185,6 +215,8 @@
                                                 data-price="{{ $package->price }}"
                                                 data-category-id="{{ $package->category_id }}"
                                                 data-level-id="{{ $package->level_id }}"
+                                                data-program-id="{{ $package->program_id }}"
+                                                data-gabungan="{{ $package->gabungan_kelompok }}"
                                                 {!! $isRecommended ? 'data-recommended="1"' : '' !!}>{{ $label }}</option>
                                     @endforeach
                                 </select>
@@ -194,24 +226,8 @@
                             </div>
 
                             <div class="form-field">
-                                <label>Level *</label>
-                                <select name="level_id" id="level_id" onchange="filterClasses()">
-                                    <option value="">Pilih Level</option>
-                                    @foreach ($levels as $level)
-                                        <option value="{{ $level->id }}" data-category-id="{{ $level->category_id }}">
-                                            {{ $level->category_name ? $level->category_name . ' - ' : '' }}{{ $level->level_name }}
-                                        </option>
-                                    @endforeach
-                                </select>
-                                <p class="form-section-note" style="margin-top: 4px;">
-                                    <i class="fa-solid fa-circle-info"></i>
-                                    Level otomatis terisi untuk paket HSK
-                                </p>
-                            </div>
-
-                            <div class="form-field">
                                 <label>Kelas (opsional, bisa ditentukan belakangan)</label>
-                                <select name="class_id" id="class_id">
+                                <select name="class_id" id="class_id" onchange="filterSecondClasses()">
                                     <option value="">Belum ditentukan</option>
 
                                     @foreach ($classes as $class)
@@ -249,6 +265,59 @@
 
                                 {{-- Satu tampilan: teks bawaan saat kelas kosong, rincian progres saat kelas dipilih (diisi renderClassProgress) --}}
                                 <p class="form-section-note" id="class-info" style="margin-top: 4px;"
+                                   data-default="Jika tidak dipilih, siswa berstatus &quot;Menunggu Kelas&quot;">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    <span>Jika tidak dipilih, siswa berstatus "Menunggu Kelas"</span>
+                                </p>
+                            </div>
+
+                            {{-- Program Package & Kelas kedua: muncul hanya kalau "2 program" dicentang --}}
+                            <div class="form-field" id="second-program-fields" style="display:none;">
+                                <label>Program Package Kedua *</label>
+                                <select name="program_package_id_2" id="program_package_id_2" onchange="onSecondPackageChange()">
+                                    <option value="">Pilih Package</option>
+                                    @foreach ($packages as $package)
+                                        <option value="{{ $package->id }}"
+                                                data-category-id="{{ $package->category_id }}"
+                                                data-level-id="{{ $package->level_id }}"
+                                                data-program-id="{{ $package->program_id }}"
+                                                data-gabungan="{{ $package->gabungan_kelompok }}">{{ $package->package_name }} - Rp {{ number_format($package->price, 0, ',', '.') }}</option>
+                                    @endforeach
+                                </select>
+                                <p class="form-section-note" style="margin-top: 4px;">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    Hanya package satu kelompok gabungan dengan program pertama
+                                </p>
+                            </div>
+
+                            <div class="form-field" id="second-class-field" style="display:none;">
+                                <label>Kelas Kedua (opsional)</label>
+                                <select name="class_id_2" id="class_id_2" onchange="renderClassProgress('class_id_2', 'class-info-2')">
+                                    <option value="">Belum ditentukan</option>
+                                    @foreach ($classes as $class)
+                                        @php
+                                            $pg2 = $classProgress[$class->id] ?? ['done' => 0, 'total' => 0, 'last_date' => null];
+                                        @endphp
+                                        <option value="{{ $class->id }}"
+                                                data-package="{{ $class->program_package_id }}"
+                                                data-level="{{ $class->level_id }}"
+                                                data-done="{{ $pg2['done'] }}"
+                                                data-total="{{ $pg2['total'] }}"
+                                                data-last="{{ $pg2['last_date'] }}"
+                                                data-slots="{{ $class->slots_left }}">
+                                            {{ $class->class_name }} ({{ $class->delivery_mode }}, {{ $class->status }})
+                                            @isset($class->slots_left)
+                                                &middot; sisa {{ $class->slots_left }} slot
+                                            @endisset
+                                            @if ($pg2['done'] > 0)
+                                                &middot; sudah berjalan {{ $pg2['done'] }}{{ $pg2['total'] ? '/' . $pg2['total'] : '' }} pertemuan
+                                            @endif
+                                        </option>
+                                    @endforeach
+                                </select>
+
+                                {{-- Info progres kelas kedua (diisi renderClassProgress), sama seperti kelas pertama --}}
+                                <p class="form-section-note" id="class-info-2" style="margin-top: 4px;"
                                    data-default="Jika tidak dipilih, siswa berstatus &quot;Menunggu Kelas&quot;">
                                     <i class="fa-solid fa-circle-info"></i>
                                     <span>Jika tidak dipilih, siswa berstatus "Menunggu Kelas"</span>
@@ -1042,6 +1111,13 @@
                         </div>
                     </div>
 
+                    @if (! empty($secondPackage))
+                        <div>
+                            <div class="info-item-label">Program kedua</div>
+                            <div class="info-item-value">{{ $secondPackage->package_name }}</div>
+                        </div>
+                    @endif
+
                     <div>
                         @if (! empty($settlement))
                             {{-- PELUNASAN (lanjut program, jalur 1) --}}
@@ -1740,6 +1816,10 @@
             levelSelect.value = '';
             classSelect.value = '';
             privateSelect.setAttribute('required', 'required');
+
+            // Private tidak mendukung program kedua
+            const secondToggle = document.getElementById('second_program_toggle');
+            if (secondToggle.checked) { secondToggle.checked = false; toggleSecondProgram(); }
         } else {
             programBlock.style.display = 'grid';
             privateBlock.style.display = 'none';
@@ -1752,44 +1832,84 @@
         applyPrivateState();
 
         refreshSearchSelect('program_package_id');
+        refreshSearchSelect('program_package_id_2');
         refreshSearchSelect('level_id');
         refreshSearchSelect('private_package_id');
     }
 
-    // Dipanggil saat Program Package berubah: sinkronkan pilihan Level, lalu filter Kelas
-    function onProgramPackageChange() {
-        syncLevelOptions();
-        filterClasses();
+    /* ---------- Urutan: Level dulu, baru Package & Kelas ---------- */
+    function setOptionVisible(o, show) {
+        o.hidden = ! show;
+        o.disabled = ! show;
     }
 
-    // Batasi opsi Level ke kategori paket yang dipilih, dan kunci otomatis untuk paket ber-level tetap (HSK)
-    function syncLevelOptions() {
-        const pkgSelect = document.getElementById('program_package_id');
-        const opt = pkgSelect.selectedOptions[0];
-        const levelSelect = document.getElementById('level_id');
+    function selectedLevelMeta() {
+        const opt = document.getElementById('level_id').selectedOptions[0];
 
-        const hasPackage = !!(opt && opt.value);
-        const categoryId = hasPackage ? opt.dataset.categoryId : '';
-        const fixedLevelId = hasPackage ? opt.dataset.levelId : '';
+        return (opt && opt.value)
+            ? { id: opt.value, categoryId: opt.dataset.categoryId || '', programId: opt.dataset.programId || '' }
+            : null;
+    }
 
-        Array.from(levelSelect.options).forEach(o => {
+    // Package cocok dengan level: satu program, lalu paket ber-level tetap (HSK) harus level yang sama,
+    // paket tanpa level tetap cukup satu kategori dengan level (Daily Activity).
+    function packageMatchesLevel(o, lv) {
+        if (! lv) return false;
+
+        // Package harus satu program dengan level (cegah program lain, mis. Daily Activity, ikut tampil di level HSK)
+        if (o.dataset.programId && lv.programId && o.dataset.programId !== lv.programId) return false;
+
+        if (o.dataset.levelId) return o.dataset.levelId === lv.id;
+
+        return ! o.dataset.categoryId || ! lv.categoryId || o.dataset.categoryId === lv.categoryId;
+    }
+
+    // Isi ulang daftar Package pertama dan kedua sesuai Level (dan kelompok gabungan kalau 2 program)
+    function filterPackageOptions() {
+        const lv   = selectedLevelMeta();
+        const two  = document.getElementById('second_program_toggle').checked;
+        const pkg1 = document.getElementById('program_package_id');
+        const pkg2 = document.getElementById('program_package_id_2');
+
+        Array.from(pkg1.options).forEach(o => {
             if (! o.value) return;
-            // Paket tanpa kategori tetap tidak membatasi pilihan level
-            const match = ! categoryId || o.dataset.categoryId === categoryId;
-            o.hidden = ! match;
-            o.disabled = ! match;
+            setOptionVisible(o, packageMatchesLevel(o, lv) && (! two || !! o.dataset.gabungan));
         });
 
-        if (fixedLevelId) {
-            levelSelect.value = fixedLevelId;
-        } else {
-            const stillValid = Array.from(levelSelect.options)
-                .some(o => o.value === levelSelect.value && ! o.hidden);
-            if (! stillValid) levelSelect.value = '';
-        }
+        const cur1 = pkg1.selectedOptions[0];
+        if (cur1 && cur1.value && cur1.disabled) pkg1.value = '';
 
-        refreshSearchSelect('level_id');
+        // Package kedua: satu kelompok gabungan dengan package pertama, bukan package yang sama
+        const first = pkg1.selectedOptions[0];
+        const group = (first && first.value) ? (first.dataset.gabungan || '') : '';
+
+        Array.from(pkg2.options).forEach(o => {
+            if (! o.value) return;
+            setOptionVisible(o, packageMatchesLevel(o, lv) && !! group
+                && o.dataset.gabungan === group && o.value !== pkg1.value);
+        });
+
+        const cur2 = pkg2.selectedOptions[0];
+        if (cur2 && cur2.value && cur2.disabled) pkg2.value = '';
+
+        refreshSearchSelect('program_package_id');
+        refreshSearchSelect('program_package_id_2');
     }
+
+    // Level berubah: daftar package & kelas (1 dan 2) menyesuaikan
+    function onLevelChange() {
+        filterPackageOptions();
+        filterClasses();
+        filterSecondClasses();
+    }
+
+    // Package pertama berubah: package kedua (kelompok gabungan) dan kelas menyesuaikan
+    function onProgramPackageChange() {
+        filterPackageOptions();
+        filterClasses();
+        filterSecondClasses();
+    }
+
 
     // Filter Kelas berdasarkan Program Package DAN Level yang dipilih
     /** Rincian progres kelas yang dipilih (reguler & private join): sudah berapa pertemuan berjalan. */
@@ -1830,25 +1950,71 @@
 
     function filterClasses() {
         const packageId = document.getElementById('program_package_id').value;
-        const levelId = document.getElementById('level_id').value;
+        const lv = selectedLevelMeta();
         const classSelect = document.getElementById('class_id');
 
         [...classSelect.options].forEach(opt => {
             if (! opt.dataset.package) return;
 
-            const packageMatch = ! packageId || opt.dataset.package === packageId;
-            const levelMatch = ! levelId || ! opt.dataset.level || opt.dataset.level === levelId;
+            const packageMatch = !! packageId && opt.dataset.package === packageId;
+            const levelMatch = ! lv || ! opt.dataset.level || opt.dataset.level === lv.id;
 
-            opt.hidden = ! (packageMatch && levelMatch);
+            setOptionVisible(opt, packageMatch && levelMatch);
         });
 
         classSelect.value = '';
         renderClassProgress('class_id', 'class-info');
     }
 
+    /* ---------- Program kedua (opsional) ---------- */
+    function toggleSecondProgram() {
+        const on = document.getElementById('second_program_toggle').checked;
+        const pkg2 = document.getElementById('program_package_id_2');
+
+        document.getElementById('second-program-fields').style.display = on ? '' : 'none';
+        document.getElementById('second-class-field').style.display = on ? '' : 'none';
+        pkg2.required = on;
+
+        if (! on) {
+            pkg2.value = '';
+            document.getElementById('class_id_2').value = '';
+            refreshSearchSelect('program_package_id_2');
+        }
+
+        // Saat 2 program: package pertama hanya yang punya kelompok gabungan
+        filterPackageOptions();
+        filterSecondClasses();
+    }
+
+    function onSecondPackageChange() {
+        filterSecondClasses();
+    }
+
+    // Kelas kedua: sesuai package kedua + level, dan tidak boleh sama dengan kelas pertama
+    function filterSecondClasses() {
+        const pkg = document.getElementById('program_package_id_2').value;
+        const first = document.getElementById('class_id').value;
+        const lv = selectedLevelMeta();
+        const sel = document.getElementById('class_id_2');
+
+        [...sel.options].forEach(o => {
+            if (! o.dataset.package) return;
+
+            const levelMatch = ! lv || ! o.dataset.level || o.dataset.level === lv.id;
+            setOptionVisible(o, !! pkg && o.dataset.package === pkg && levelMatch && o.value !== first);
+        });
+
+        const cur = sel.selectedOptions[0];
+        if (cur && cur.value && cur.disabled) sel.value = '';
+
+        renderClassProgress('class_id_2', 'class-info-2');
+    }
+
+
     document.addEventListener('DOMContentLoaded', () => {
         initSearchSelect('program_package_id', 'Ketik nama paket program...');
         initSearchSelect('level_id', 'Ketik nama level...');
+        initSearchSelect('program_package_id_2', 'Ketik nama paket program kedua...');
         initSearchSelect('private_package_id', 'Ketik nama paket private...');
 
         // Baris jadwal private dibuat dulu, baru togglePackageType() mengatur disabled/required-nya
@@ -1878,36 +2044,53 @@
         });
         refreshOfferTeachers();
 
-        const recommendedOption = document.querySelector('#program_package_id option[data-recommended="1"]');
-        if (recommendedOption) {
-            recommendedOption.selected = true;
-        }
-
-        syncLevelOptions();
+        // Urutan form: Tipe Paket > centang 2 program > Level > Package & Kelas > Package & Kelas kedua.
+        // Daftar Package bergantung pada Level, jadi saat awal (level kosong) belum ada package yang tampil.
+        toggleSecondProgram();
+        filterPackageOptions();
         filterClasses();
+        filterSecondClasses();
 
         refreshSearchSelect('program_package_id');
+        refreshSearchSelect('program_package_id_2');
         refreshSearchSelect('level_id');
         refreshSearchSelect('private_package_id');
 
-        // Kembalikan pilihan sebelumnya kalau admin kembali dari step 2
+        // Kembalikan pilihan sebelumnya kalau admin kembali dari step 2 (mengikuti urutan form)
         const draft = @json($draft ?? []);
 
         if (draft.program_package_id) {
-            document.getElementById('program_package_id').value = draft.program_package_id;
-            onProgramPackageChange();
+            if (draft.program_package_id_2) {
+                document.getElementById('second_program_toggle').checked = true;
+                toggleSecondProgram();
+            }
 
             if (draft.level_id) {
                 document.getElementById('level_id').value = draft.level_id;
                 refreshSearchSelect('level_id');
-                filterClasses();
             }
+            onLevelChange();
+
+            document.getElementById('program_package_id').value = draft.program_package_id;
+            onProgramPackageChange();
 
             if (draft.class_id) {
                 document.getElementById('class_id').value = draft.class_id;
+                filterSecondClasses();
+            }
+
+            if (draft.program_package_id_2) {
+                document.getElementById('program_package_id_2').value = draft.program_package_id_2;
+                onSecondPackageChange();
+
+                if (draft.class_id_2) {
+                    document.getElementById('class_id_2').value = draft.class_id_2;
+                    renderClassProgress('class_id_2', 'class-info-2');
+                }
             }
 
             refreshSearchSelect('program_package_id');
+            refreshSearchSelect('program_package_id_2');
         }
 
         if (draft.private_package_id) {
@@ -2019,6 +2202,17 @@
 
             if (! isSettlement && total <= 0.005) {
                 planBox.innerHTML = 'Total tagihan Rp 0: tidak ada pembayaran, program langsung <strong>lunas</strong>.';
+                return;
+            }
+
+            // Siswa lama + Termin: tanpa DP, pembayaran pertama = Termin 1
+            if (! isSettlement && isTermin() && regFee <= 0 && actFee <= 0 && hvFee <= 0) {
+                const cnt = terminCount();
+                const per = Math.floor(total / cnt);
+                const rows = [];
+                for (let i = 0; i < cnt; i++) rows.push('Termin ' + (i + 1) + ': ' + rupiah(i === cnt - 1 ? total - (cnt - 1) * per : per));
+                planBox.innerHTML = '<strong>Tanpa DP.</strong> Pembayaran pertama langsung Termin 1 sebesar <strong>'
+                    + rupiah(per) + '</strong>.<br>' + rows.join(' &middot; ');
                 return;
             }
 

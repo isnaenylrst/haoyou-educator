@@ -152,7 +152,7 @@
                     <th style="text-align: center;">Status</th>
                     <th style="text-align: center;">Poin</th>
                     <th style="text-align: center;">Follow Up</th>
-                    <th style="text-align: left;">Catatan</th>
+                    <th style="text-align: center;">Catatan</th>
                     <th width="170" style="text-align: center;">Aksi</th>
                 </tr>
             </thead>
@@ -206,7 +206,8 @@
                             $category    = $priv
                                 ? 'Private'
                                 : ($pkg?->category?->category_name
-                                    ?? ($e->id === $activeEnrollment?->id ? $student->currentLevel?->category?->category_name : null)
+                                    // Paket Daily Activity tidak punya kategori sendiri: pakai kategori level siswa untuk semua barisnya
+                                    ?? ($programName === 'Daily Activity' ? $student->currentLevel?->category?->category_name : null)
                                     ?? $programName);
 
                             $badge = match ($programName) {
@@ -246,15 +247,12 @@
 
                         <td>
                             <div class="name-cell">
-                                <div class="avatar-sm">
-                                    {{ strtoupper(substr($student->name, 0, 1)) }}
-                                </div>
                                 <div style="min-width:0;max-width:230px;">
                                     @forelse ($lines as $line)
                                         {{-- Satu baris per program; baris pertama memuat nama siswa --}}
                                         <div style="height:48px;display:flex;flex-direction:column;justify-content:center;min-width:0;{{ $loop->index > 0 ? $lineBorder : '' }}">
                                             @if ($loop->first)
-                                                <div class="cand-name">{{ $student->name }}</div>
+                                                <div class="cand-name" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{{ $student->name }}">{{ $student->name }}</div>
                                             @endif
                                             <div class="cand-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
                                                  title="{{ $line['waiting'] ? 'Menunggu Kelas' : $line['kelas'] }}">
@@ -427,11 +425,16 @@
                                                 onclick="openAssignClassModal({{ $line['id'] }})">
                                             <i class="fa-solid fa-chalkboard-user"></i>
                                         </button>
+                                    @elseif ($line['outstanding'])
+                                        {{-- Pembayaran hanya lewat menu Pembayaran --}}
+                                        <button type="button" class="icon-btn is-disabled" disabled
+                                                title="Masih ada tagihan. Selesaikan pembayaran di menu Pembayaran dulu.">
+                                            <i class="fa-solid fa-forward"></i>
+                                        </button>
                                     @else
-                                        <a class="icon-btn hv {{ $line['outstanding'] ? 'hv-pay' : 'hv-next' }}"
-                                           title="{{ $line['outstanding'] ? 'Lanjutkan Pembayaran' : 'Lanjut Program Berikutnya' }}"
+                                        <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya"
                                            href="{{ route('admin.siswa.continue.program', $q) }}">
-                                            <i class="fa-solid {{ $line['outstanding'] ? 'fa-money-bill-wave' : 'fa-forward' }}"></i>
+                                            <i class="fa-solid fa-forward"></i>
                                         </a>
                                     @endif
 
