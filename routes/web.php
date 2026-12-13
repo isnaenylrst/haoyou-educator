@@ -1313,6 +1313,8 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('pembayaran.settle.bundle');
         Route::post('/pembayaran/{enrollment}/gabungan', [PembayaranController::class, 'settleBundleStore'])
             ->name('pembayaran.settle.bundle.store');
+        Route::get('pembayaran/{enrollment}/invoice-tagihan', [PembayaranController::class, 'invoiceTagihan'])
+            ->name('pembayaran.invoice-tagihan');
     });
 
     // INVOICE

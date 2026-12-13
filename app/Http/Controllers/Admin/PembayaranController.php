@@ -171,6 +171,12 @@ class PembayaranController extends Controller
                     $enrollment->invoice_payment_id = Payment::where('enrollment_id', $enrollment->bundle_partner_id)
                         ->where('payment_type', Payment::TYPE_PACKAGE)->max('id');
                 }
+
+                // Belum ada pembayaran sama sekali (mis. dari impor Excel): invoice tagihan dari data enrollment
+                $enrollment->invoice_tagihan_url = (! $enrollment->invoice_payment_id
+                    && ($enrollment->program_package_id || $enrollment->private_package_id))
+                    ? route('admin.pembayaran.invoice-tagihan', $enrollment)
+                    : null;
             });
         } else {
             /* ---------- Tabel transaksi (semua jenis pembayaran) ---------- */
@@ -306,6 +312,26 @@ class PembayaranController extends Controller
     /* ============================================================
        STORE — catat satu transaksi termin lanjutan
     ============================================================ */
+    /**
+     * PDF invoice tagihan untuk enrollment yang belum punya pembayaran (fungsinya penagihan, jadi tidak
+     * perlu menunggu bayar). Kalau pembayaran sudah ada, arahkan ke invoice pembayaran terakhir.
+     */
+    public function invoiceTagihan(ClassEnrollment $enrollment)
+    {
+        $lastId = $enrollment->packagePayments()->max('id');
+
+        if ($lastId) {
+            return redirect()->route('admin.pembayaran.invoice', $lastId);
+        }
+
+        $number = $this->payments->billingInvoiceNumber($enrollment);
+
+        return response(app(\App\Services\InvoiceService::class)->generateForEnrollment($enrollment), 200, [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . $number . '.pdf"',
+        ]);
+    }
+
     public function store(Request $request, ClassEnrollment $enrollment)
     {
         abort_if($enrollment->status === 'Cancelled', 422, 'Enrollment yang dibatalkan tidak bisa menerima pembayaran.');
