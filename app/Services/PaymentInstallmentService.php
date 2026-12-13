@@ -204,7 +204,10 @@ class PaymentInstallmentService
             $payment = Payment::create([
                 'enrollment_id' => $enrollment->id,
                 // Pembayaran pertama memakai nomor invoice tagihan yang sudah diterbitkan sebelum bayar (kalau ada)
-                'invoice_number' => $invoiceNumber ?: $this->generateInvoiceNumber(),
+                'invoice_number' => $invoiceNumber
+                    ?: ($enrollment->packagePayments()->exists()
+                        ? $this->generateInvoiceNumber()
+                        : $this->billingInvoiceNumber($enrollment)),
                 'payment_type' => Payment::TYPE_PACKAGE,
                 'payment_stage' => $stage,
                 'total_bill' => $totalBill,
@@ -793,6 +796,23 @@ class PaymentInstallmentService
     public function isFullyPaid(ClassEnrollment $enrollment): bool
     {
         return $this->remainingBill($enrollment) <= 0;
+    }
+
+    /**
+     * Nomor invoice tagihan sebuah enrollment: nomor pembayaran paket pertamanya kalau sudah ada, kalau belum
+     * nomor tetap yang diturunkan dari id enrollment (INV-YYYYMMDD-XXXXXX). Pembayaran pertama memakai nomor
+     * yang sama (lihat recordPayment), jadi invoice tagihan dan invoice setelah bayar satu nomor.
+     */
+    public function billingInvoiceNumber(ClassEnrollment $enrollment): string
+    {
+        $first = $enrollment->packagePayments()->orderBy('id')->value('invoice_number');
+
+        if ($first) {
+            return $first;
+        }
+
+        return 'INV-' . Carbon::parse($enrollment->enrollment_date)->format('Ymd') . '-'
+            . strtoupper(str_pad(base_convert((string) $enrollment->id, 10, 36), 6, '0', STR_PAD_LEFT));
     }
 
     /**

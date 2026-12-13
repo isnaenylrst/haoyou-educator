@@ -101,6 +101,14 @@
                     <li>Error: <b>{{ $r['error_count'] }}</b>{{ $r['error_count'] > 0 ? ' (baris ini tidak diimpor, perbaiki lalu unggah ulang file yang sama)' : '' }}</li>
                 </ul>
 
+                @if (! empty($r['warnings']))
+                    <div class="import-errors">
+                        @foreach ($r['warnings'] as $w)
+                            <div><b style="color:#b45309">Peringatan:</b> {{ $w }}</div>
+                        @endforeach
+                    </div>
+                @endif
+
                 @if (! empty($r['errors']))
                     <div class="import-errors">
                         @foreach ($r['errors'] as $err)

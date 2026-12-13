@@ -253,8 +253,14 @@
                                            href="{{ route('admin.pembayaran.invoice', $enrollment->invoice_payment_id) }}">
                                             <i class="fa-solid fa-file-invoice"></i>
                                         </a>
+                                    @elseif (! empty($enrollment->invoice_tagihan_url))
+                                        <a class="icon-btn" target="_blank" rel="noopener"
+                                           title="{{ $isBundle ? 'Invoice tagihan gabungan (2 program)' : 'Invoice tagihan (belum ada pembayaran)' }}"
+                                           href="{{ $enrollment->invoice_tagihan_url }}">
+                                            <i class="fa-solid fa-file-invoice"></i>
+                                        </a>
                                     @else
-                                        <span class="icon-btn is-disabled" title="Belum ada pembayaran, invoice belum tersedia">
+                                        <span class="icon-btn is-disabled" title="Enrollment ini belum punya paket, invoice belum tersedia">
                                             <i class="fa-solid fa-file-invoice"></i>
                                         </span>
                                     @endif

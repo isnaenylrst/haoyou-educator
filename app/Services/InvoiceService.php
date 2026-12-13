@@ -299,6 +299,127 @@ class InvoiceService
         return $this->toPdf($content, true);
     }
 
+    /**
+     * Invoice tagihan enrollment yang belum punya pembayaran (mis. siswa dari impor Excel).
+     * Isinya sama dengan invoice tagihan sebelum bayar: rincian pendaftaran, aktivitas, dan Lunas / Termin
+     * dengan jatuh tempo dari class_enrollments.form_manual. Dua program gabungan (satu kelompok, siswa dan
+     * tanggal daftar sama, sama-sama belum ada pembayaran) tampil dalam satu invoice.
+     */
+    public function generateForEnrollment(\App\Models\ClassEnrollment $enrollment): string
+    {
+        abort_if(
+            ! $enrollment->program_package_id && ! $enrollment->private_package_id,
+            404,
+            'Enrollment ini tidak punya paket, tidak ada yang bisa ditagih.'
+        );
+
+        $template = PrintTemplate::where('key', self::TEMPLATE_KEY)->firstOrFail();
+
+        $values = $this->valuesForEnrollmentBill($enrollment);
+        $mate   = app(RegistrationFormService::class)->bundleMate($enrollment);
+
+        if ($mate && $mate->packagePayments()->doesntExist()) {
+            [$first, $second] = $enrollment->id < $mate->id ? [$enrollment, $mate] : [$mate, $enrollment];
+
+            $one = $first->id === $enrollment->id ? $values : $this->valuesForEnrollmentBill($first);
+            $two = $second->id === $enrollment->id ? $values : $this->valuesForEnrollmentBill($second);
+
+            [$values] = $this->mergeParts([[$one, true, true], [$two, true, true]]);
+
+            $plan    = $this->mergePlans([$one['_plan'], $two['_plan']]);
+            $current = $this->currentDueIndexes($plan);
+
+            $values['tahap'] = $this->stageDisplay($current !== []
+                ? implode(' & ', array_map(fn (int $i) => $plan[$i]['label'], $current))
+                : 'DP');
+        }
+
+        unset($values['_plan'], $values['_current'], $values['_discount'], $values['_discount_info']);
+
+        return $this->toPdf($this->render($template->content, $values, true, true), true);
+    }
+
+    private function valuesForEnrollmentBill(\App\Models\ClassEnrollment $enrollment): array
+    {
+        $enrollment->loadMissing([
+            'student.currentLevel.category',
+            'class.schedules',
+            'programPackage.program',
+            'programPackage.level',
+            'privatePackage',
+        ]);
+
+        $student  = $enrollment->student;
+        $package  = $enrollment->private_package_id ? $enrollment->privatePackage : $enrollment->programPackage;
+        $kelas    = $enrollment->class;
+        $discount = (float) $enrollment->discount;
+
+        // Belum ada pembayaran: rencana tagihan dihitung dari biaya dan jatuh tempo (form_manual) enrollment
+        $plan    = $this->billingPlan($enrollment, collect());
+        $current = $this->currentDueIndexes($plan);
+
+        $tahap = $this->stageDisplay($current !== []
+            ? implode(' & ', array_map(fn (int $i) => $plan[$i]['label'], $current))
+            : 'DP');
+
+        $billDate = $current !== [] ? $plan[$current[0]]['due'] : null;
+
+        $months    = $this->installments->monthsFor($enrollment);
+        $lesTotal  = (float) ($this->installments->packageTotal($enrollment) ?? 0);
+        $totalBill = (float) ($this->installments->totalBillFor($enrollment) ?? 0);
+        $levelName = $this->installments->levelNameFor($enrollment);
+        $nextStage = $this->installments->nextPayment($enrollment)['stage'] ?? 'DP';
+
+        return [
+            'logo'          => $this->logoTag(),
+            'watermark'     => $this->watermarkTag(),
+            'nomor_invoice' => e($this->installments->billingInvoiceNumber($enrollment)),
+
+            'tanggal_bayar'   => '',
+            'tanggal_tagihan' => e($this->dateId($billDate)),
+            'tahap'           => e($tahap),
+            'status'          => 'Belum Lunas',
+            'rincian_tagihan' => $this->billingRows($plan, $current, $discount, true),
+            '_discount'       => $discount,
+            '_discount_info'  => true,
+            // Dipakai untuk menggabungkan rincian dua program, dibuang sebelum dirender
+            '_plan'    => $plan,
+            '_current' => $current,
+            'alamat_home_visit' => filled($enrollment->home_visit_address)
+                ? nl2br(e(trim($enrollment->home_visit_address)))
+                : '',
+
+            'nama_siswa'       => e($student?->name),
+            'level'            => e($levelName),
+            'kelas'            => e($kelas?->class_name ?: 'Belum masuk kelas'),
+            'daftar_pertemuan' => $this->sessionDatesByMonth($enrollment) ?: '-',
+            'jadwal'           => implode('<br>', array_map('e', $this->scheduleLines($enrollment))) ?: '-',
+            'lokasi'           => 'Haoyou Educator',
+
+            'paket'            => e($package?->package_name),
+            'jumlah_pertemuan' => e($package?->total_meetings),
+            'jumlah_bulan'     => (string) $months,
+            'harga_per_bulan'  => $this->rupiah($months > 0 ? round($lesTotal / $months) : $lesTotal),
+            'harga_paket'      => $this->rupiah($lesTotal),
+            'total_tagihan'    => $this->rupiah($totalBill),
+
+            'catatan' => filled($enrollment->notes) ? nl2br(e(trim($enrollment->notes))) : '',
+
+            'sudah_dibayar'          => $this->rupiah(0),
+            'rincian_dibayar'        => '',
+            'jumlah_dibayar'         => $this->rupiah(0),
+            'sisa_setelah_ini'       => $this->rupiah($totalBill),
+            'jatuh_tempo_berikutnya' => '',
+
+            // Contoh keterangan transfer untuk pembayaran berikutnya (DP, atau Termin 1 untuk siswa lama tanpa DP)
+            'contoh_keterangan' => e(implode('.', array_filter([
+                Str::lower(Str::slug((string) $student?->name, '')),
+                str_replace(' ', '', (string) $levelName),
+                $nextStage,
+            ], fn ($part) => $part !== ''))),
+        ];
+    }
+
     private function valuesForDraft(\App\Models\ConvertDraft $draft, \App\Models\CandidateStudent $candidate): array
     {
         $selection = $draft->selection ?? [];

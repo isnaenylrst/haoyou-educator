@@ -35,6 +35,13 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  *  - Sel yang dikosongkan di file TIDAK menimpa data lama; hanya sel yang terisi yang mengubah database.
  *  - Baris yang isinya sama persis dengan database dihitung "tidak berubah", jadi file yang sama aman diunggah ulang.
  *  - class_id enrollment yang sudah ada tidak pernah diubah oleh impor.
+ *  - Jatuh tempo (pendaftaran, aktivitas, Termin 1..6 / pelunasan) disimpan ke class_enrollments.form_manual,
+ *    kunci yang sama dengan yang diisi admin saat konversi, jadi muncul di formulir dan invoice.
+ *    Saat memperbarui, kunci lain di form_manual dibiarkan (digabung, tidak ditimpa).
+ *  - Program gabungan: ditentukan oleh program_packages.gabungan_kelompok (data paket), BUKAN kolom Excel.
+ *    Dua enrollment siswa yang sama, paket sekelompok, enrollment_date sama, status Waiting Class otomatis
+ *    digabung di formulir dan invoice (RegistrationFormService::bundleMate). Impor hanya memberi peringatan
+ *    bila pasangan seperti itu tidak akan tergabung.
  */
 class StudentImportExportService
 {
@@ -80,9 +87,36 @@ class StudentImportExportService
         'parent_phone'         => ['parent_phone', false, 16],
         'address'              => ['address', false, 28],
         'school'               => ['school', false, 20],
+        'jatuh_tempo_pendaftaran' => ['jatuh_tempo_pendaftaran', false, 24],
+        'jatuh_tempo_aktivitas'   => ['jatuh_tempo_aktivitas', false, 22],
+        'jatuh_tempo_termin_1'    => ['jatuh_tempo_termin_1', false, 21],
+        'jatuh_tempo_termin_2'    => ['jatuh_tempo_termin_2', false, 21],
+        'jatuh_tempo_termin_3'    => ['jatuh_tempo_termin_3', false, 21],
+        'jatuh_tempo_termin_4'    => ['jatuh_tempo_termin_4', false, 21],
+        'jatuh_tempo_termin_5'    => ['jatuh_tempo_termin_5', false, 21],
+        'jatuh_tempo_termin_6'    => ['jatuh_tempo_termin_6', false, 21],
     ];
 
-    private const DATE_KEYS  = ['join_date', 'enrollment_date', 'last_class_date', 'activity_fee_paid_at', 'birth_date'];
+    /**
+     * Kolom jatuh tempo => kunci di class_enrollments.form_manual (urutan = prioritas baca).
+     * Termin 1 juga dipakai sebagai jatuh tempo Lunas / Pelunasan (sama seperti InvoiceService::billingPlan).
+     */
+    private const DUE_KEYS = [
+        'jatuh_tempo_pendaftaran' => ['dp_pendaftaran_tanggal'],
+        'jatuh_tempo_aktivitas'   => ['dp_aktivitas_tanggal'],
+        'jatuh_tempo_termin_1'    => ['termin1_lunas_tanggal', 'termin1_tanggal'],
+        'jatuh_tempo_termin_2'    => ['termin2_tanggal'],
+        'jatuh_tempo_termin_3'    => ['termin3_tanggal'],
+        'jatuh_tempo_termin_4'    => ['termin4_tanggal'],
+        'jatuh_tempo_termin_5'    => ['termin5_tanggal'],
+        'jatuh_tempo_termin_6'    => ['termin6_tanggal'],
+    ];
+
+    private const DATE_KEYS  = [
+        'join_date', 'enrollment_date', 'last_class_date', 'activity_fee_paid_at', 'birth_date',
+        'jatuh_tempo_pendaftaran', 'jatuh_tempo_aktivitas', 'jatuh_tempo_termin_1', 'jatuh_tempo_termin_2',
+        'jatuh_tempo_termin_3', 'jatuh_tempo_termin_4', 'jatuh_tempo_termin_5', 'jatuh_tempo_termin_6',
+    ];
     private const TEXT_KEYS  = ['username', 'password', 'phone', 'parent_phone'];
     private const MONEY_KEYS = ['registration_fee', 'activity_fee', 'discount'];
 
@@ -121,7 +155,7 @@ class StudentImportExportService
                 'l.level_name', 'lc.category_name', 'lp.program_name as level_program',
                 'e.private_package_id', 'e.enrollment_date', 'e.last_class_date',
                 'e.status as enrollment_status', 'e.payment_scheme', 'e.termin_count',
-                'e.registration_fee', 'e.activity_fee', 'e.discount', 'e.notes',
+                'e.registration_fee', 'e.activity_fee', 'e.discount', 'e.notes', 'e.form_manual',
                 'pr.program_name', 'pp.package_name as reg_package', 'pv.package_name as priv_package',
                 'c.gender', 'c.birth_date', 'c.phone', 'c.parent_name', 'c.parent_phone', 'c.address', 'c.school',
             ]);
@@ -138,7 +172,9 @@ class StudentImportExportService
                 ? ($r->category_name ? $r->category_name . ' - ' . $r->level_name : $r->level_name)
                 : null;
 
-            $rows[] = [
+            $fm = is_array($r->form_manual) ? $r->form_manual : (json_decode((string) $r->form_manual, true) ?: []);
+
+            $row = [
                 'nama'                 => $r->name,
                 'username'             => $r->username,
                 'password'             => null, // tidak pernah diekspor
@@ -167,6 +203,10 @@ class StudentImportExportService
                 'address'              => $r->address,
                 'school'               => $r->school,
             ];
+            foreach (self::DUE_KEYS as $k => $targets) {
+                $row[$k] = $this->dueFrom($fm, $targets);
+            }
+            $rows[] = $row;
         }
 
         return $this->build($rows);
@@ -177,14 +217,14 @@ class StudentImportExportService
      * ==================================================================== */
 
     /**
-     * @return array{total:int,new_enrollments:int,new_students:int,updated_enrollments:int,updated_students:int,skipped:int,error_count:int,errors:array,fatal:?string}
+     * @return array{total:int,new_enrollments:int,new_students:int,updated_enrollments:int,updated_students:int,skipped:int,error_count:int,errors:array,warnings:array,fatal:?string}
      */
     public function process(string $path, bool $commit): array
     {
         $report = [
             'total' => 0, 'new_enrollments' => 0, 'new_students' => 0,
             'updated_enrollments' => 0, 'updated_students' => 0,
-            'skipped' => 0, 'error_count' => 0, 'errors' => [], 'fatal' => null,
+            'skipped' => 0, 'error_count' => 0, 'errors' => [], 'warnings' => [], 'fatal' => null,
         ];
 
         /* ---------- 1. baca file ---------- */
@@ -319,7 +359,7 @@ class StudentImportExportService
                         ->get([
                             'id', 'student_id', 'program_package_id', 'private_package_id', 'enrollment_date',
                             'last_class_date', 'registration_fee', 'activity_fee', 'discount', 'notes',
-                            'payment_scheme', 'termin_count', 'status',
+                            'payment_scheme', 'termin_count', 'status', 'form_manual',
                         ]);
                     foreach ($q as $e) {
                         $k = $this->enrollKey($e->student_id, $e->private_package_id ? 'P' : 'R',
@@ -573,6 +613,23 @@ class StudentImportExportService
             }
             $passwordChange = ! $isNewUser && $password !== null;
 
+            // jatuh tempo → form_manual (dibaca formulir dan invoice)
+            if ($scheme === 'Lunas') {
+                $extra = array_filter(array_map(fn ($n) => $dates["jatuh_tempo_termin_{$n}"], range(2, 6)));
+                if ($extra) {
+                    $fail("jatuh_tempo_termin_2 s/d 6 hanya untuk skema Termin. Skema Lunas cukup isi jatuh_tempo_termin_1 (jatuh tempo pelunasan).");
+                    continue;
+                }
+            }
+            $dueNew = [];
+            foreach (self::DUE_KEYS as $k => $targets) {
+                if ($dates[$k] !== null) {
+                    foreach ($targets as $t) {
+                        $dueNew[$t] = $dates[$k];
+                    }
+                }
+            }
+
             /* ---- rencana simpan: baru / diperbarui / tidak berubah ---- */
             $firstOfStudent = ! isset($plannedStudent[$uname]);
             $plannedStudent[$uname] = true;
@@ -626,6 +683,17 @@ class StudentImportExportService
                 ], $notNull);
                 $enrollNew['last_class_date'] = $dates['last_class_date']; // kosong di sini memang bermakna (Waiting Class)
                 $enrollChanges = $this->changes($existingEnroll, $enrollNew);
+
+                if ($dueNew) {
+                    $cur = is_array($existingEnroll->form_manual)
+                        ? $existingEnroll->form_manual
+                        : (json_decode((string) $existingEnroll->form_manual, true) ?: []);
+                    $cur    = is_array($cur) ? $cur : [];
+                    $merged = array_merge($cur, $dueNew);
+                    if ($merged != $cur) {
+                        $enrollChanges['form_manual'] = json_encode($merged, JSON_UNESCAPED_UNICODE);
+                    }
+                }
             }
 
             $seenInFile[$keyFile] = true;
@@ -661,7 +729,51 @@ class StudentImportExportService
                 'student_changes' => $studentChanges, 'candidate_changes' => $candidateChanges,
                 'candidate_create' => $candidateCreate, 'user_changes' => $userChanges,
                 'enroll_id' => $existingEnroll->id ?? null, 'enroll_changes' => $enrollChanges,
+                'due_new' => $dueNew,
             ];
+        }
+
+        /* ---------- 5b. peringatan program gabungan (tidak menolak baris) ---------- */
+        $byGroup = [];
+        foreach ($valid as $v) {
+            $g = $v['type'] === 'R' ? ($ref['group'][$v['pkg']] ?? null) : null;
+            if ($g) {
+                $byGroup[$v['uname'] . '|' . $g][] = $v;
+            }
+        }
+        foreach ($byGroup as $k => $list) {
+            if (count($list) < 2) {
+                continue;
+            }
+            $sameDate   = count(array_unique(array_map(fn ($x) => $x['dates']['enrollment_date'], $list))) === 1;
+            $allWaiting = count(array_filter($list, fn ($x) => $x['st_enroll'] === 'Waiting Class')) === count($list);
+            if (count($list) === 2 && $sameDate && $allWaiting) {
+                // Pasangan valid. Cek kebiasaan sistem (ConvertController::storeBundle): biaya pendaftaran/aktivitas
+                // hanya di program pertama, skema/termin sama, jatuh tempo sama di kedua pendaftaran.
+                [$a, $b] = $list;
+                $un = explode('|', $k, 2)[0];
+                $warn = function (string $msg) use (&$report, $un) {
+                    if (count($report['warnings']) < self::MAX_ERRORS_SHOWN) {
+                        $report['warnings'][] = "Siswa '{$un}' (program gabungan): {$msg}";
+                    }
+                };
+                if (($a['money']['registration_fee'] > 0 && $b['money']['registration_fee'] > 0)
+                    || ($a['money']['activity_fee'] > 0 && $b['money']['activity_fee'] > 0)) {
+                    $warn('biaya pendaftaran / aktivitas terisi di kedua baris, tagihan akan dobel. Isi di baris pertama saja.');
+                }
+                if ($a['scheme'] !== $b['scheme'] || ($a['scheme'] === 'Termin' && $a['termin'] !== $b['termin'])) {
+                    $warn('payment_scheme / termin_count kedua baris harus sama.');
+                }
+                if ($a['due_new'] != $b['due_new']) {
+                    $warn('kolom jatuh_tempo_* kedua baris sebaiknya sama (di sistem kedua program memakai tanggal yang sama).');
+                }
+                continue;
+            }
+            if (count($report['warnings']) < self::MAX_ERRORS_SHOWN) {
+                [$un, $grp] = explode('|', $k, 2);
+                $report['warnings'][] = "Siswa '{$un}': {$grp} muncul di " . count($list)
+                    . ' baris tetapi tidak akan digabung di formulir/invoice. Agar digabung harus tepat 2 baris dengan enrollment_date sama dan status Waiting Class.';
+            }
         }
 
         /* ---------- 6. simpan ---------- */
@@ -779,6 +891,7 @@ class StudentImportExportService
                 'payment_scheme'      => $v['scheme'],
                 'termin_count'        => $v['termin'],
                 'is_additional_program' => 0,
+                'form_manual'         => $v['due_new'] ? json_encode($v['due_new'], JSON_UNESCAPED_UNICODE) : null,
                 'status'              => $v['st_enroll'],
                 'created_at'          => $now,
                 'updated_at'          => $now,
@@ -805,6 +918,27 @@ class StudentImportExportService
             'created_at'          => $now,
             'updated_at'          => $now,
         ]);
+    }
+
+    /** Tanggal pertama yang valid dari form_manual (urutan kunci = prioritas), format Y-m-d; kosong => null. */
+    private function dueFrom($fm, array $keys): ?string
+    {
+        if (! is_array($fm)) {
+            return null;
+        }
+        foreach ($keys as $k) {
+            $raw = $fm[$k] ?? null;
+            if ($raw === null || trim((string) $raw) === '') {
+                continue;
+            }
+            try {
+                return Carbon::parse($raw)->toDateString();
+            } catch (\Throwable) {
+                // tanggal tidak valid: abaikan
+            }
+        }
+
+        return null;
     }
 
     /** Kolom pada $new yang nilainya berbeda dari baris $current (hanya yang berubah). */
@@ -891,6 +1025,8 @@ class StudentImportExportService
             ['- Enrollment dikenali dari siswa + paket + enrollment_date. Sudah ada = DIPERBARUI; belum ada = DITAMBAHKAN. Mengubah paket atau enrollment_date berarti dianggap enrollment baru.', null],
             ['- Sel yang DIKOSONGKAN tidak menghapus / menimpa data lama; hanya sel yang terisi yang mengubah database. Password lama hanya berganti bila kolom password diisi.', null],
             ['- Baris yang isinya sama dengan database dihitung "tidak berubah". Hasil Export boleh diedit lalu diimpor kembali.', null],
+            ['- Program gabungan diatur di data paket (gabungan_kelompok, lihat kolom K sheet Referensi), bukan di Excel. Siswa yang ikut 2 paket sekelompok digabung otomatis di formulir dan invoice bila ada 2 baris dengan username sama, enrollment_date sama, dan status Waiting Class. Seperti di sistem: biaya pendaftaran / aktivitas diisi di baris pertama saja; payment_scheme, termin_count, dan jatuh_tempo_* sama di kedua baris.', null],
+            ['- Jatuh tempo (kolom jatuh_tempo_*) tampil di formulir dan invoice. Format YYYY-MM-DD. jatuh_tempo_termin_1 juga dipakai sebagai jatuh tempo Lunas / Pelunasan; termin 2 s/d 6 hanya untuk skema Termin.', null],
             ["- gender, birth_date, phone ('Data Diri') dipakai membuat data calon siswa yang ditautkan ke siswa. Bila salah satu diisi, ketiganya wajib.", null],
             ['- activity_fee_paid_at diisi bila siswa sudah pernah membayar biaya aktivitas, supaya tidak ditagih lagi.', null],
             ['- Gunakan tombol "Periksa File" dulu untuk melihat error tanpa menyimpan apa pun.', null],
@@ -912,8 +1048,9 @@ class StudentImportExportService
     {
         $programs = DB::table('programs')->orderBy('id')->pluck('program_name')->all();
 
-        $reg = DB::table('program_packages')->where('is_active', 1)
-            ->orderBy('program_id')->orderBy('id')->pluck('package_name')->all();
+        $regRows = DB::table('program_packages')->where('is_active', 1)
+            ->orderBy('program_id')->orderBy('id')->get(['package_name', 'gabungan_kelompok']);
+        $reg = $regRows->pluck('package_name')->all();
         $priv = DB::table('private_packages')->where('is_active', 1)
             ->orderBy('id')->pluck('package_name')->all();
 
@@ -937,6 +1074,11 @@ class StudentImportExportService
             'paket_reguler'     => $reg,
             'paket_private'     => $priv,
             'paket_semua'       => array_merge($reg, $priv),
+            // sejajar dengan paket_semua: kelompok gabungan tiap paket (kosong = tidak digabung)
+            'paket_gabungan'    => array_merge(
+                $regRows->map(fn ($r) => (string) $r->gabungan_kelompok)->all(),
+                array_fill(0, count($priv), '')
+            ),
         ];
     }
 
@@ -954,18 +1096,21 @@ class StudentImportExportService
             'H' => ['Reguler', 'paket_reguler'],
             'I' => ['Private', 'paket_private'],
             'J' => ['program_paket (semua)', 'paket_semua'],
+            'K' => ['gabungan_kelompok (info)', 'paket_gabungan'],
         ];
         foreach ($cols as $letter => [$title, $key]) {
             $ws->setCellValue($letter . '1', $title);
             $r = 2;
             foreach ($ref[$key] as $val) {
-                $ws->setCellValueExplicit($letter . $r, (string) $val, DataType::TYPE_STRING);
+                if ((string) $val !== '') {
+                    $ws->setCellValueExplicit($letter . $r, (string) $val, DataType::TYPE_STRING);
+                }
                 $r++;
             }
             $ws->getColumnDimension($letter)->setAutoSize(true);
         }
-        $ws->getStyle('A1:J1')->getFont()->setBold(true);
-        $ws->getStyle('A1:J1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE5E7EB');
+        $ws->getStyle('A1:K1')->getFont()->setBold(true);
+        $ws->getStyle('A1:K1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE5E7EB');
     }
 
     /** @return int baris terakhir yang diberi validasi / formula */
@@ -1122,9 +1267,13 @@ class StudentImportExportService
         }
 
         $reg = [];
-        foreach (DB::table('program_packages')->where('is_active', 1)->orderBy('id')->get(['id', 'program_id', 'package_name']) as $p) {
+        $group = [];   // package id => gabungan_kelompok
+        foreach (DB::table('program_packages')->where('is_active', 1)->orderBy('id')->get(['id', 'program_id', 'package_name', 'gabungan_kelompok']) as $p) {
             $key = $this->norm($p->package_name);
             $reg[(int) $p->program_id][$key] ??= (int) $p->id;
+            if (filled($p->gabungan_kelompok)) {
+                $group[(int) $p->id] = trim($p->gabungan_kelompok);
+            }
         }
 
         $priv = [];
@@ -1141,7 +1290,7 @@ class StudentImportExportService
             $levels[$this->norm($label)] ??= ['id' => (int) $l->id, 'program_id' => (int) $l->program_id];
         }
 
-        return compact('programs', 'reg', 'priv', 'levels');
+        return compact('programs', 'reg', 'priv', 'levels', 'group');
     }
 
     private function headerKey($h): ?string
