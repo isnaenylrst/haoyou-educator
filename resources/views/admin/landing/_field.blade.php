@@ -39,7 +39,7 @@
         <label class="form-label small fw-semibold">{{ $label }}</label>
         <div class="lp-media border rounded p-2 d-flex gap-3 align-items-start" data-type="{{ $type }}">
             <div class="lp-prev">
-                @if ($val)
+                @if ($val && file_exists(public_path($val)))
                     @if ($type === 'image')
                         <img src="{{ asset($val) }}" alt="">
                     @else

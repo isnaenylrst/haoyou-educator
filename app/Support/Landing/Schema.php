@@ -41,7 +41,8 @@ class Schema
                 self::t('quote', 'Kutipan'),
                 self::t('btn_trial', 'Teks tombol Trial Gratis'),
                 self::t('btn_konsul', 'Teks tombol Konsultasi Gratis'),
-                self::img('photo', 'Foto hero'),
+                self::img('photo', 'Foto hero (gambar sampul / cadangan jika video kosong)'),
+                self::vid('video', 'Video hero', 'Jika diisi, video akan diputar otomatis di kanan hero (foto di atas dipakai sebagai gambar sampul). Kosongkan untuk menampilkan foto saja.'),
                 self::list('chips', 'Chip melayang di foto (maks. 5)', [
                     self::t('icon', 'Ikon / emoji / teks Mandarin'),
                     self::t('text', 'Tulisan'),
@@ -95,6 +96,7 @@ class Schema
                     self::t('icon', 'Ikon / emoji'),
                     self::t('text', 'Nama layanan'),
                 ], ['singular' => 'Layanan', 'title_field' => 'text', 'max' => 12, 'add' => 'Tambah layanan']),
+                self::vid('video', 'Video layanan kami (opsional)', 'Tampil di sisi kanan daftar layanan. Kosongkan jika hanya ingin menampilkan daftar layanan.'),
             ]],
 
             'reward' => ['label' => 'Reward', 'icon' => 'fa-gift', 'fields' => [

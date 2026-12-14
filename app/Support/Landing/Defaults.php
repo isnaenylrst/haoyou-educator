@@ -21,6 +21,7 @@ class Defaults
                 'btn_trial' => 'Daftar Trial Gratis',
                 'btn_konsul' => 'Konsultasi Gratis',
                 'photo' => 'assets/img/landing.jpeg',
+                'video' => 'assets/vidio/haoyou.mp4',
                 'chips' => [
                     ['icon' => '你好!', 'text' => 'Berani ngomong'],
                     ['icon' => '🗣️', 'text' => 'Langsung praktek ngomong'],
@@ -78,8 +79,8 @@ class Defaults
                     [
                         'label' => 'Daily Activity Class',
                         'judul' => 'Regular Class — Daily Activity',
-                        'img' => 'assets/img/kelas-daily-1.jpeg',
-                        'video' => '',
+                        'img' => '',
+                        'video' => 'assets/vidio/kelas-daily.mp4',
                         'intro' => "Program pembelajaran Bahasa Mandarin dengan kurikulum Haoyou dirancang untuk kelompok kecil **(2–6 peserta per kelas)** agar proses belajar lebih efektif dan interaktif.\n\nMetode pembelajaran menggunakan pendekatan **kinesthetic, sensory, dan motoric learning** yang disesuaikan dengan usia dan kebutuhan peserta. Setiap sesi dilengkapi aktivitas kreatif dan interaktif untuk meningkatkan partisipasi aktif serta membangun kepercayaan diri dalam berbahasa Mandarin.",
                         'sections' => [
                             [
@@ -97,7 +98,7 @@ class Defaults
                             ],
                             [
                                 'title' => 'Regular — Kelompok Umur',
-                                'img' => 'assets/img/kelompok-umur.jpeg',
+                                'img' => 'assets/img/kelompok-umur.png',
                                 'text' => '', 'list' => [], 'text2' => '', 'note' => '', 'cols1' => false,
                                 'cards' => [
                                     ['t' => '🐛 Maochong (3–6 Tahun)', 'p' => 'Program bahasa Mandarin yang inovatif dan terstruktur dari Haoyou Educator, menggunakan metode pembelajaran berbasis permainan untuk anak usia 3-6 tahun.'],
@@ -113,8 +114,8 @@ class Defaults
                     [
                         'label' => 'HSK Preparation',
                         'judul' => 'HSK Preparation',
-                        'img' => 'assets/img/kelas-hsk-1.jpeg',
-                        'video' => '',
+                        'img' => '',
+                        'video' => 'assets/vidio/kelas-hsk.mp4',
                         'intro' => 'Program **persiapan ujian HSK** di Haoyou dirancang secara terstruktur, terakselerasi, dan berorientasi hasil. Melalui kurikulum yang telah diplotting secara sistematis dan workbook interaktif eksklusif, peserta dapat mencapai target level dengan **waktu yang lebih efisien** dibandingkan program konvensional pada umumnya.',
                         'sections' => [
                             [
@@ -130,7 +131,7 @@ class Defaults
                                 'note' => 'Peserta tidak hanya menghafal, tetapi memahami pola dan struktur bahasa secara menyeluruh.',
                             ],
                             [
-                                'title' => 'Efficient Timeframe with Clear Target', 'img' => 'assets/img/kelas-hsk-2.jpeg',
+                                'title' => 'Efficient Timeframe with Clear Target', 'img' => '',
                                 'text' => 'Melalui sistem pembelajaran yang terstruktur dan intensif, durasi penyelesaian level menjadi lebih jelas dan terukur. Sebagai gambaran umum:',
                                 'list' => ['**HSK 1** dapat diselesaikan dalam **2 bulan**', '**HSK 2** dapat diselesaikan dalam **3 bulan**'],
                                 'text2' => 'Durasi ini dirancang untuk peserta yang mengikuti program secara konsisten sesuai jadwal yang ditentukan, sehingga bisa naik level lebih cepat tanpa mengurangi kualitas pemahaman dan kesiapan menghadapi ujian resmi.',
@@ -143,7 +144,7 @@ class Defaults
                                 'note' => 'Dengan pendekatan terintegrasi ini, Program HSK Haoyou menghadirkan pembelajaran yang lebih fokus, efisien, dan berorientasi pada hasil nyata.',
                             ],
                             [
-                                'title' => 'Target Setiap Level HSK', 'img' => 'assets/img/kelas-hsk-3.jpeg',
+                                'title' => 'Target Setiap Level HSK', 'img' => 'assets/img/kelas-hsk-3.png',
                                 'text' => '', 'list' => [], 'text2' => '', 'note' => '', 'cols1' => true,
                                 'cards' => [
                                     ['t' => 'HSK 1', 'p' => '**150 kata.** Perkenalan diri (nama, negara, usia), angka, waktu, kata tanya dasar, anggota keluarga, hobi sederhana.'],
@@ -161,8 +162,8 @@ class Defaults
                     [
                         'label' => 'Business Class',
                         'judul' => 'Business Executive Program',
-                        'img' => 'assets/img/kelas-business-1.jpeg',
-                        'video' => '',
+                        'img' => '',
+                        'video' => 'assets/vidio/kelas-business.mp4',
                         'intro' => "Business Executive Program dirancang untuk peserta yang ingin menggunakan Bahasa Mandarin secara **profesional dalam dunia kerja dan bisnis.**\n\nProgram ini tidak hanya berfokus pada kemampuan bahasa, tetapi juga pada kesiapan **menghadapi lingkungan kerja** dengan perusahaan Tiongkok atau perusahaan yang bekerja sama dengan mitra Tiongkok.",
                         'sections' => [
                             [
@@ -180,7 +181,7 @@ class Defaults
                                 'note' => 'Peserta tidak hanya menguasai bahasa, tetapi juga memahami ekspektasi komunikasi dalam budaya kerja Tiongkok.',
                             ],
                             [
-                                'title' => 'Career Support & Industry Network Access', 'img' => 'assets/img/kelas-business-2.jpeg',
+                                'title' => 'Career Support & Industry Network Access', 'img' => '',
                                 'text' => "Sebagai bagian dari komitmen Haoyou terhadap pengembangan karier peserta, kami memberikan akses peluang kerja melalui perusahaan mitra yang bekerja sama dengan Haoyou.\n\nPeserta yang telah menyelesaikan level tertentu dan memenuhi standar kompetensi dapat **direkomendasikan ke perusahaan rekanan.** Melalui jalur ini, peserta memiliki peluang penerimaan yang lebih kompetitif dibandingkan jalur pendaftaran umum, karena:",
                                 'list' => ['Kompetensi bahasa telah terstandarisasi', 'Peserta telah melalui evaluasi internal', 'Perusahaan memahami standar pelatihan Haoyou'],
                                 'text2' => '', 'cards' => [], 'cols1' => false, 'note' => '',
@@ -198,8 +199,8 @@ class Defaults
                     [
                         'label' => 'Traveling Class',
                         'judul' => 'Travel Mandarin Immersion Program',
-                        'img' => 'assets/img/kelas-travel.jpeg',
-                        'video' => '',
+                        'img' => '',
+                        'video' => 'assets/vidio/kelas-travel.mp4',
                         'intro' => "Travel Mandarin Immersion Program dirancang untuk peserta yang ingin mempelajari Bahasa Mandarin secara praktis dan langsung **menggunakannya dalam situasi nyata** saat bepergian ke Tiongkok.\n\nProgram ini tidak hanya berfokus pada percakapan dasar, tetapi juga pada kesiapan komunikasi di **berbagai situasi** perjalanan internasional.",
                         'sections' => [
                             [
@@ -279,6 +280,7 @@ class Defaults
                     ['icon' => '💬', 'text' => 'Professional Interpreter (Meeting, Event, Negotiation)'],
                     ['icon' => '📄', 'text' => 'Mandarin Book Typing & Academic Formatting'],
                 ],
+                'video' => 'assets/vidio/layanan-kami.mp4',
             ],
 
             'reward' => [

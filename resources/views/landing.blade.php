@@ -72,7 +72,7 @@
   /* Foto hero: pinggiran dibuat lembut & senada (sage + pale lime), tidak kontras */
   .hy-pics{ position:relative; max-width:470px; width:100%; justify-self:center; }
   .hy-pics::before{ content:""; position:absolute; inset:26px -22px -22px 26px; background:linear-gradient(160deg,#FFE27A,#FFE27A); border-radius:200px 200px 28px 28px; }
-  .hy-pics > video{ position:relative; display:block; width:100%; aspect-ratio:4/4.6; object-fit:cover; border-radius:200px 200px 28px 28px; border:6px solid var(--yellow); box-shadow:0 18px 40px rgba(47,75,59,.18); }
+  .hy-pics > video, .hy-pics > img{ position:relative; display:block; width:100%; aspect-ratio:4/4.6; object-fit:cover; border-radius:200px 200px 28px 28px; border:6px solid var(--yellow); box-shadow:0 18px 40px rgba(47,75,59,.18); }
   .hy-chip{ position:absolute; z-index:2; background:var(--cream); color:var(--deep); border:2px solid var(--deep); border-radius:999px; padding:10px 18px; font-weight:800; font-size:14px; display:flex; gap:10px; align-items:center; }
   .hy-chip em{ font:normal 800 22px 'Bricolage Grotesque',serif; color:var(--deep); }
   .hy-c1{ left:-46px; top:22%; }
@@ -426,8 +426,9 @@
  
 @php
     $c  = $c ?? \App\Support\Landing\LandingPage::all();
-    $m  = fn ($p) => ($p && file_exists(public_path($p))) ? asset($p) : null;   // null bila file tidak ada
-    $rich = fn ($t) => \App\Support\Landing\LandingPage::rich($t);
+    $m     = fn ($p) => ($p && file_exists(public_path($p))) ? asset($p) : null;   // null bila file tidak ada
+    $vtype = fn ($u) => str_ends_with(strtolower((string) $u), '.webm') ? 'video/webm' : 'video/mp4';
+    $rich  = fn ($t) => \App\Support\Landing\LandingPage::rich($t);
 
     $h = $c['hero']; $pg = $c['program']; $kl = $c['kelas']; $sv = $c['layanan'];
     $rw = $c['reward']; $ev = $c['event']; $ts = $c['testimoni']; $bi = $c['biaya']; $kt = $c['kontak'];
@@ -453,8 +454,15 @@
         <a href="{{ route('konsultasi.gratis') }}" class="hy-btn line">{{ $h['btn_konsul'] }}</a>
       </div>
     </div>
+    @php $heroVid = $m($h['video'] ?? null); $heroImg = $m($h['photo'] ?? null); @endphp
     <div class="hy-pics">
-      @if ($m($h['photo']))<img src="{{ $m($h['photo']) }}" alt="Foto siswa belajar Mandarin">@endif
+      @if ($heroVid)
+        <video autoplay muted loop playsinline preload="metadata" @if ($heroImg) poster="{{ $heroImg }}" @endif aria-label="Video siswa belajar Mandarin">
+          <source src="{{ $heroVid }}" type="{{ $vtype($heroVid) }}">
+        </video>
+      @elseif ($heroImg)
+        <img src="{{ $heroImg }}" alt="Foto siswa belajar Mandarin">
+      @endif
       @foreach (array_slice($h['chips'], 0, 5) as $i => $chip)
         <div class="hy-chip {{ $chipPos[$i] }}">
           @if (preg_match('/\p{Han}/u', $chip['icon'] ?? ''))<em>{{ $chip['icon'] }}</em>@else{{ $chip['icon'] }}&nbsp;@endif{{ $chip['text'] }}
@@ -539,11 +547,26 @@
       <h2 class="hy-white">{{ $sv['title'] }}</h2>
       <p>{{ $sv['subtitle'] }}</p>
     </div>
-    <div class="hy-svc">
-      @foreach ($sv['items'] as $it)
-        <div><span>{{ $it['icon'] }}</span>{{ $it['text'] }}</div>
-      @endforeach
-    </div>
+    @php $svcVid = $m($sv['video'] ?? null); @endphp
+    @if ($svcVid)
+      <div class="hy-svc-wrap">
+        <div class="hy-svc">
+          @foreach ($sv['items'] as $it)
+            <div><span>{{ $it['icon'] }}</span>{{ $it['text'] }}</div>
+          @endforeach
+        </div>
+        <video class="hy-svc-vid" controls playsinline preload="metadata">
+          <source src="{{ $svcVid }}" type="{{ $vtype($svcVid) }}">
+          Browser kamu tidak mendukung video.
+        </video>
+      </div>
+    @else
+      <div class="hy-svc">
+        @foreach ($sv['items'] as $it)
+          <div><span>{{ $it['icon'] }}</span>{{ $it['text'] }}</div>
+        @endforeach
+      </div>
+    @endif
   </div>
 </section>
 
@@ -586,10 +609,11 @@
         <p>{{ $rich($ev['text']) }}</p>
       </div>
 
-      @if ($m($ev['video']))
+      @php $evVid = $m($ev['video'] ?? null); $evPoster = $m($ev['poster'] ?? null); @endphp
+      @if ($evVid)
         <div class="hy-video-wrap">
-          <video class="hy-vid" controls playsinline preload="metadata" @if ($m($ev['poster'])) poster="{{ $m($ev['poster']) }}" @endif>
-            <source src="{{ $m($ev['video']) }}">
+          <video class="hy-vid" controls playsinline preload="metadata" @if ($evPoster) poster="{{ $evPoster }}" @endif>
+            <source src="{{ $evVid }}" type="{{ $vtype($evVid) }}">
             Browser kamu tidak mendukung video.
           </video>
         </div>
@@ -697,7 +721,7 @@
           <div class="hy-kd-top">
             <div class="hy-kd-intro">{{ $rich($d['intro'] ?? '') }}</div>
             @if ($vid)
-              <video class="hy-kd-media" controls playsinline preload="metadata"><source src="{{ $vid }}"></video>
+              <video class="hy-kd-media" controls playsinline preload="none"><source src="{{ $vid }}" type="{{ $vtype($vid) }}"></video>
             @elseif ($img)
               <img class="hy-kd-media" src="{{ $img }}" alt="{{ $d['judul'] }}" loading="lazy">
             @endif
