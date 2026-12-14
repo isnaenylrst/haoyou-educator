@@ -14,6 +14,7 @@ use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Conditional;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
 use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -27,7 +28,9 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
  *  - process()  : periksa (commit=false) atau simpan (commit=true) file hasil unggahan
  *
  * Aturan inti:
- *  - Hanya 2 status enrollment: Waiting Class (siswa masih berjalan) dan Completed (riwayat).
+ *  - Status enrollment untuk data BARU hanya 2: Waiting Class (belum dapat kelas) dan Completed (riwayat).
+ *    Hasil Export bisa berisi Active (sudah punya kelas) / Cancelled: boleh dibiarkan apa adanya pada enrollment
+ *    yang sudah ada (statusnya tidak diubah), tetapi tidak bisa dipakai untuk enrollment baru.
  *  - class_id selalu NULL (impor tidak membuat kelas / jadwal).
  *  - Nama program / paket / level harus sama dengan data sistem. Tidak ada yang dibuat otomatis.
  *  - UPSERT: username jadi kunci siswa. Username sudah ada = data siswa DIPERBARUI; belum ada = siswa BARU dibuat.
@@ -51,10 +54,18 @@ class StudentImportExportService
     private const SHEET_HELP       = 'Petunjuk';
     private const MAX_ROWS         = 2000;
     private const MAX_ERRORS_SHOWN = 100;
+    /** Password awal siswa baru bila kolom password kosong dan IMPORT_DEFAULT_PASSWORD tidak diatur. GANTI sesuai kebutuhan. */
+    private const DEFAULT_PASSWORD = 'Haoyou123';
 
     private const STATUS_SISWA      = ['Active', 'Inactive', 'Graduated'];
     private const JENIS_PROGRAM     = ['Reguler', 'Private'];
     private const STATUS_ENROLLMENT = ['Waiting Class', 'Completed'];
+    /**
+     * Status yang hanya muncul di hasil Export (enrollment sudah punya kelas / dibatalkan lewat sistem).
+     * Boleh dipertahankan di file, tetapi HANYA untuk enrollment yang di database memang sudah berstatus itu.
+     * Tidak bisa dipakai untuk membuat enrollment baru, dan status-nya tidak diubah oleh impor.
+     */
+    private const STATUS_LOCKED     = ['Active', 'Cancelled'];
     private const PAYMENT_SCHEME    = ['Lunas', 'Termin'];
     private const GENDER            = ['Male', 'Female'];
 
@@ -209,7 +220,7 @@ class StudentImportExportService
             $rows[] = $row;
         }
 
-        return $this->build($rows);
+        return $this->build($rows, true);
     }
 
     /* ====================================================================
@@ -316,7 +327,7 @@ class StudentImportExportService
                 continue;
             }
             $usernames[$u] = true;
-            if ($this->norm($it['d']['status_enrollment']) === 'waiting class') {
+            if (in_array($this->norm($it['d']['status_enrollment']), ['waiting class', 'active'], true)) {
                 $hasWaiting[$u] = true;
             }
         }
@@ -357,7 +368,7 @@ class StudentImportExportService
                     $q = DB::table('class_enrollments')->whereNull('deleted_at')->whereIn('student_id', $chunk)
                         ->orderBy('id')
                         ->get([
-                            'id', 'student_id', 'program_package_id', 'private_package_id', 'enrollment_date',
+                            'id', 'student_id', 'class_id', 'program_package_id', 'private_package_id', 'enrollment_date',
                             'last_class_date', 'registration_fee', 'activity_fee', 'discount', 'notes',
                             'payment_scheme', 'termin_count', 'status', 'form_manual',
                         ]);
@@ -370,7 +381,7 @@ class StudentImportExportService
             }
         }
 
-        $defaultPassword = (string) config('app.import_default_password', '');
+        $defaultPassword = (string) (config('app.import_default_password') ?: self::DEFAULT_PASSWORD);
 
         /* ---------- 5. validasi tiap baris ---------- */
         $valid        = [];
@@ -477,15 +488,30 @@ class StudentImportExportService
             // (g) baris kembar di dalam file → dilewati (bukan error). Yang sudah ada di database = diperbarui.
             $studentId = $existingUser ? ($studentOfUser[$existingUser->id] ?? null) : null;
             $keyFile = "{$uname}|{$type}|{$pkgId}|{$dates['enrollment_date']}";
+            $existingEnroll = $studentId
+                ? ($knownEnroll[$this->enrollKey($studentId, $type, $pkgId, $dates['enrollment_date'])] ?? null)
+                : null;
             if (isset($seenInFile[$keyFile])) {
                 $report['skipped']++;
                 continue;
             }
 
             // (h) status enrollment & status siswa
-            $stEnroll = $this->pick($d['status_enrollment'], self::STATUS_ENROLLMENT);
+            $stEnroll = $this->pick($d['status_enrollment'], array_merge(self::STATUS_ENROLLMENT, self::STATUS_LOCKED));
             if (! $stEnroll) {
-                $fail("status_enrollment '{$d['status_enrollment']}' tidak valid. Hanya Waiting Class atau Completed.");
+                $fail("status_enrollment '{$d['status_enrollment']}' tidak valid. Pilih Waiting Class atau Completed.");
+                continue;
+            }
+            if (in_array($stEnroll, self::STATUS_LOCKED, true)) {
+                // Active / Cancelled: hanya mempertahankan enrollment yang sudah ada dengan status yang sama.
+                if (! $existingEnroll || $existingEnroll->status !== $stEnroll) {
+                    $fail("status_enrollment '{$stEnroll}' hanya untuk enrollment yang SUDAH ada dengan status itu (hasil Export). "
+                        . 'Untuk enrollment baru pilih Waiting Class (belum punya kelas) atau Completed (riwayat).');
+                    continue;
+                }
+            } elseif ($stEnroll === 'Waiting Class' && $existingEnroll && ! empty($existingEnroll->class_id)) {
+                $fail('Enrollment ini sudah punya kelas, jadi tidak bisa dikembalikan ke Waiting Class lewat impor. '
+                    . 'Biarkan Active, atau pilih Completed bila sudah selesai.');
                 continue;
             }
             $stStudent = null;
@@ -496,23 +522,24 @@ class StudentImportExportService
                     continue;
                 }
             }
-            $waitingAnywhere = $stEnroll === 'Waiting Class' || isset($hasWaiting[$uname]);
+            $isRunning       = in_array($stEnroll, ['Waiting Class', 'Active'], true);   // masih berjalan
+            $waitingAnywhere = $isRunning || isset($hasWaiting[$uname]);
             if ($stEnroll === 'Waiting Class') {
                 if ($dates['last_class_date']) {
                     $fail('Waiting Class: last_class_date harus dikosongkan.');
                     continue;
                 }
-            } elseif (! $dates['last_class_date']) {
+            } elseif ($stEnroll === 'Completed' && ! $dates['last_class_date']) {
                 $fail('Completed: last_class_date wajib diisi.');
                 continue;
             }
             if ($stStudent !== null) {
                 if ($waitingAnywhere && $stStudent !== 'Active') {
-                    $fail('Siswa ini punya enrollment Waiting Class, jadi status_siswa harus Active.');
+                    $fail('Siswa ini punya enrollment yang masih berjalan (Waiting Class / Active), jadi status_siswa harus Active.');
                     continue;
                 }
                 if (! $waitingAnywhere && $stStudent === 'Active') {
-                    $fail('Completed: status_siswa harus Inactive atau Graduated.');
+                    $fail('Tidak ada enrollment yang berjalan pada siswa ini, status_siswa harus Inactive atau Graduated.');
                     continue;
                 }
             }
@@ -597,7 +624,7 @@ class StudentImportExportService
             if ($isNewUser) {
                 $password = $d['password'] ?? $defaultPassword;
                 if ($password === '' || $password === null) {
-                    $fail('password kosong dan password default belum diatur (set IMPORT_DEFAULT_PASSWORD di .env).');
+                    $fail('password kosong dan password default tidak tersedia. Isi kolom password.');
                     continue;
                 }
                 if (mb_strlen($password) < 6) {
@@ -667,9 +694,6 @@ class StudentImportExportService
             }
             $studentTouched = $studentChanges || $candidateChanges || $candidateCreate || $userChanges;
 
-            $existingEnroll = $studentId
-                ? ($knownEnroll[$this->enrollKey($studentId, $type, $pkgId, $dates['enrollment_date'])] ?? null)
-                : null;
             $enrollChanges = [];
             if ($existingEnroll) {
                 $enrollNew = array_filter([
@@ -969,9 +993,9 @@ class StudentImportExportService
      * ==================================================================== */
 
     /** @param array<int,array<string,mixed>> $rows */
-    private function build(array $rows): string
+    private function build(array $rows, bool $forExport = false): string
     {
-        $ref = $this->referenceLists();
+        $ref = $this->referenceLists($forExport);
 
         $book = new Spreadsheet();
         $help = $book->getActiveSheet();
@@ -1008,14 +1032,16 @@ class StudentImportExportService
             ['4. Kolom bertanda dropdown WAJIB dipilih dari daftar (jenis_program, program, program_paket, level_saat_ini, status, payment_scheme, gender). Isi tidak boleh diketik bebas.', null],
             ['5. program_paket berisi semua paket. Jenis Reguler: pilih paket Reguler milik program yang dipilih (kolom program wajib diisi). Jenis Private: pilih paket Private. Paket yang tidak cocok ditolak saat impor.', null],
             ['6. level_saat_ini berformat "Kategori - Level" (contoh: Hudie - 1B, HSK Class - HSK 1). Kolom program wajib terisi bila level diisi.', null],
-            ['7. Tanggal ditulis YYYY-MM-DD (contoh 2026-03-15). Kolom phone / parent_phone berformat teks agar angka 0 di depan tidak hilang.', null],
-            ["8. Perhatikan kolom 'cek_baris' di ujung kanan: semua baris sebaiknya 'OK' sebelum diunggah. Kolom ini hanya pembantu dan tidak dibaca saat impor.", null],
+            ['7. Tanggal ditulis YYYY-MM-DD (contoh 2026-03-15). Isian yang bukan tanggal ditolak Excel, dan bila ditempel (paste) sel menjadi merah + cek_baris menolak. Kolom phone / parent_phone berformat teks agar angka 0 di depan tidak hilang.', null],
+            ["8. Perhatikan kolom 'cek_baris' (sebelah kolom nama, ikut terkunci saat scroll): semua baris harus 'OK' sebelum diunggah. Isinya memeriksa kolom wajib, isi dropdown / Referensi, format tanggal, angka, dan aturan status. Kolom ini hanya pembantu dan tidak dibaca saat impor. Sel tanggal yang salah format diberi warna merah.", null],
             ['', null],
-            ['ATURAN STATUS (HANYA 2 STATUS ENROLLMENT)', 'h'],
-            ['Siswa MASIH BERJALAN  ->  status_enrollment = Waiting Class, last_class_date dikosongkan, status_siswa = Active.', null],
+            ['ATURAN STATUS ENROLLMENT (kolom status_enrollment WAJIB diisi)', 'h'],
+            ['Data BARU hanya punya 2 pilihan: Waiting Class (belum dapat kelas) atau Completed (riwayat).', null],
+            ['Siswa MASIH BERJALAN, belum punya kelas  ->  status_enrollment = Waiting Class, last_class_date dikosongkan, status_siswa = Active.', null],
             ['Siswa SUDAH SELESAI  ->  status_enrollment = Completed, last_class_date WAJIB diisi, status_siswa = Inactive (atau Graduated bila lulus).', null],
             ['Bila siswa punya satu program berjalan dan satu program selesai, status_siswa = Active di semua barisnya.', null],
-            ['Impor TIDAK membuat kelas / jadwal (class_id selalu kosong). Status Active dan Cancelled tidak tersedia pada impor.', null],
+            ['Impor TIDAK membuat kelas / jadwal (class_id selalu kosong).', null],
+            ['Hasil EXPORT bisa berisi status Active (enrollment sudah punya kelas) atau Cancelled. JANGAN diubah: biarkan apa adanya, statusnya tetap dan kelasnya tidak disentuh, sedangkan kolom lain tetap bisa diperbarui. Active / Cancelled tidak bisa dipakai untuk enrollment baru, dan enrollment yang sudah punya kelas tidak bisa dikembalikan ke Waiting Class lewat impor.', null],
             ['', null],
             ['SETELAH IMPOR', 'h'],
             ["- Siswa 'Waiting Class' muncul sebagai menunggu kelas. Admin membuat kelas (guru + jadwal) lalu meng-assign siswa dari halaman Siswa.", null],
@@ -1044,7 +1070,7 @@ class StudentImportExportService
     }
 
     /** @return array<string,array> */
-    private function referenceLists(): array
+    private function referenceLists(bool $forExport = false): array
     {
         $programs = DB::table('programs')->orderBy('id')->pluck('program_name')->all();
 
@@ -1066,7 +1092,8 @@ class StudentImportExportService
         return [
             'status_siswa'      => self::STATUS_SISWA,
             'jenis_program'     => self::JENIS_PROGRAM,
-            'status_enrollment' => self::STATUS_ENROLLMENT,
+            // Active / Cancelled hanya ditawarkan di file Export (untuk enrollment lama), tidak di template kosong
+            'status_enrollment' => $forExport ? array_merge(self::STATUS_ENROLLMENT, self::STATUS_LOCKED) : self::STATUS_ENROLLMENT,
             'payment_scheme'    => self::PAYMENT_SCHEME,
             'gender'            => self::GENDER,
             'program'           => $programs,
@@ -1117,23 +1144,28 @@ class StudentImportExportService
     private function fillData(Worksheet $ws, array $rows, array $ref): int
     {
         $keys = array_keys(self::COLUMNS);
-        $col  = fn (string $k) => Coordinate::stringFromColumnIndex(array_search($k, $keys, true) + 1);
-        $last = max(1001, count($rows) + 201);
-        $checkCol = Coordinate::stringFromColumnIndex(count($keys) + 1); // cek_baris
+        // Tata letak: A = nama, B = cek_baris, C dst = kolom lain (urutan sama seperti COLUMNS).
+        // Kolom A dan B dibekukan (freeze pane C2) supaya nama + hasil cek tetap terlihat saat scroll.
+        // Impor membaca kolom lewat NAMA HEADER, jadi pergeseran kolom ini tidak mempengaruhi impor.
+        $idx      = fn (int $i) => $i === 0 ? 1 : $i + 2;
+        $col      = fn (string $k) => Coordinate::stringFromColumnIndex($idx((int) array_search($k, $keys, true)));
+        $last     = max(1001, count($rows) + 201);
+        $checkCol = 'B'; // cek_baris
+        $lastCol  = Coordinate::stringFromColumnIndex($idx(count($keys) - 1));
 
         // header
         foreach ($keys as $i => $k) {
             [$header, $required, $width] = self::COLUMNS[$k];
-            $c = Coordinate::stringFromColumnIndex($i + 1);
+            $c = Coordinate::stringFromColumnIndex($idx($i));
             $ws->setCellValue($c . '1', $header);
             $ws->getColumnDimension($c)->setWidth($width);
             $ws->getStyle($c . '1')->getFill()->setFillType(Fill::FILL_SOLID)
                 ->getStartColor()->setARGB($required ? 'FFC00000' : 'FF2F75B5');
         }
         $ws->setCellValue($checkCol . '1', 'cek_baris');
-        $ws->getColumnDimension($checkCol)->setWidth(44);
+        $ws->getColumnDimension($checkCol)->setWidth(38);
         $ws->getStyle($checkCol . '1')->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FF6B7280');
-        $hdr = $ws->getStyle("A1:{$checkCol}1");
+        $hdr = $ws->getStyle("A1:{$lastCol}1");
         $hdr->getFont()->setBold(true)->getColor()->setARGB('FFFFFFFF');
         $hdr->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_CENTER);
         $ws->getRowDimension(1)->setRowHeight(24);
@@ -1158,7 +1190,7 @@ class StudentImportExportService
                 if ($v === null || $v === '') {
                     continue;
                 }
-                $addr = Coordinate::stringFromColumnIndex($ci + 1) . $r;
+                $addr = Coordinate::stringFromColumnIndex($idx($ci)) . $r;
                 if (in_array($k, self::DATE_KEYS, true)) {
                     $ws->setCellValue($addr, XlDate::PHPToExcel(Carbon::parse($v)->startOfDay()));
                 } elseif (in_array($k, self::TEXT_KEYS, true) || in_array($k, ['nama', 'program_paket', 'catatan', 'address', 'school', 'parent_name'], true)) {
@@ -1169,23 +1201,26 @@ class StudentImportExportService
             }
         }
 
-        // formula cek_baris
-        $B = $col('username'); $A = $col('nama'); $D = $col('join_date'); $E = $col('status_siswa');
-        $F = $col('level_saat_ini'); $G = $col('jenis_program'); $H = $col('program'); $I = $col('program_paket');
-        $J = $col('enrollment_date'); $K = $col('last_class_date'); $L = $col('status_enrollment');
-        $U = $col('gender'); $V = $col('birth_date'); $W = $col('phone');
+        // formula cek_baris (kolom B) + pewarnaan
+        $letters = [];
+        foreach ($keys as $k) {
+            $letters[$k] = $col($k);
+        }
         for ($r = 2; $r <= $last; $r++) {
-            $f = '=IF(' . $A . $r . '="","",'
-                . 'IF(OR(' . $B . $r . '="",' . $D . $r . '="",' . $J . $r . '="",' . $G . $r . '="",' . $I . $r . '="",' . $L . $r . '=""),"Kolom wajib (merah) belum lengkap",'
-                . 'IF(AND(' . $G . $r . '="Reguler",' . $H . $r . '=""),"Reguler: kolom program wajib diisi",'
-                . 'IF(AND(' . $F . $r . '<>"",' . $H . $r . '=""),"level_saat_ini butuh kolom program",'
-                . 'IF(AND(' . $L . $r . '="Waiting Class",' . $K . $r . '<>""),"Waiting Class: last_class_date harus kosong",'
-                . 'IF(AND(' . $L . $r . '="Waiting Class",' . $E . $r . '<>"",' . $E . $r . '<>"Active"),"Waiting Class: status_siswa harus Active",'
-                . 'IF(AND(' . $L . $r . '="Completed",' . $K . $r . '=""),"Completed: last_class_date wajib diisi",'
-                . 'IF(AND(' . $L . $r . '="Completed",' . $E . $r . '="Active",COUNTIFS($' . $B . '$2:$' . $B . '$' . $last . ',' . $B . $r . ',$' . $L . '$2:$' . $L . '$' . $last . ',"Waiting Class")=0),"Completed: status_siswa harus Inactive/Graduated",'
-                . 'IF(AND(COUNTA(' . $U . $r . ',' . $V . $r . ',' . $W . $r . ')>0,COUNTA(' . $U . $r . ',' . $V . $r . ',' . $W . $r . ')<3),"Data Diri: gender, birth_date, phone harus diisi semua",'
-                . '"OK")))))))))';
-            $ws->setCellValue($checkCol . $r, $f);
+            $ws->setCellValue($checkCol . $r, $this->rowCheckFormula($letters, $ref, $r, $last));
+        }
+        $this->addCondition($ws, "{$checkCol}2:{$checkCol}{$last}", "{$checkCol}2=\"OK\"", 'FFC6EFCE', 'FF006100');
+        $this->addCondition($ws, "{$checkCol}2:{$checkCol}{$last}", "AND({$checkCol}2<>\"\",{$checkCol}2<>\"OK\")", 'FFFFC7CE', 'FF9C0006');
+        // sel tanggal yang bukan tanggal valid (mis. hasil paste teks) diberi warna merah
+        foreach (self::DATE_KEYS as $k) {
+            $c0 = $col($k) . '2';
+            $this->addCondition(
+                $ws,
+                "{$col($k)}2:{$col($k)}{$last}",
+                "AND({$c0}<>\"\",OR(NOT(ISNUMBER({$c0})),{$c0}<36526,{$c0}>73050))",
+                'FFFFC7CE',
+                'FF9C0006'
+            );
         }
 
         // dropdown
@@ -1203,7 +1238,7 @@ class StudentImportExportService
 
         $this->dropdown($ws, $range('status_siswa'), $lst('status_siswa', 'A'), 'Pilih Active, Inactive atau Graduated.');
         $this->dropdown($ws, $range('jenis_program'), $lst('jenis_program', 'B'), 'Pilih Reguler atau Private.');
-        $this->dropdown($ws, $range('status_enrollment'), $lst('status_enrollment', 'C'), 'Hanya Waiting Class atau Completed.');
+        $this->dropdown($ws, $range('status_enrollment'), $lst('status_enrollment', 'C'), 'Pilih Waiting Class atau Completed. (Active / Cancelled hanya untuk baris hasil export; jangan diketik untuk data baru.)');
         $this->dropdown($ws, $range('payment_scheme'), $lst('payment_scheme', 'D'), 'Pilih Lunas atau Termin.');
         $this->dropdown($ws, $range('gender'), $lst('gender', 'E'), 'Pilih Male atau Female.');
         $this->dropdown($ws, $range('program'), $lst('program', 'F'), 'Pilih program dari daftar.');
@@ -1218,10 +1253,150 @@ class StudentImportExportService
             $this->numberRule($ws, $range($k), DataValidation::TYPE_DECIMAL, 0, 1000000000, 'Isi angka >= 0 (tanpa Rp / titik).');
         }
         foreach (self::DATE_KEYS as $k) {
-            $this->numberRule($ws, $range($k), DataValidation::TYPE_DATE, 36526, 73050, 'Tulis tanggal dengan format YYYY-MM-DD.');
+            $this->dateRule($ws, $range($k));
         }
 
         return $last;
+    }
+
+    /** Validasi tanggal: tolak isian yang bukan tanggal (2000-2099) dengan pesan error yang jelas. */
+    private function dateRule(Worksheet $ws, string $range): void
+    {
+        $dv = new DataValidation();
+        $dv->setType(DataValidation::TYPE_DATE);
+        $dv->setOperator(DataValidation::OPERATOR_BETWEEN);
+        $dv->setErrorStyle(DataValidation::STYLE_STOP);
+        $dv->setAllowBlank(true);
+        $dv->setShowInputMessage(true);
+        $dv->setShowErrorMessage(true);
+        $dv->setPromptTitle('Format tanggal');
+        $dv->setPrompt('Tulis YYYY-MM-DD, contoh 2026-03-15.');
+        $dv->setErrorTitle('Tanggal tidak valid');
+        $dv->setError('Format tanggal salah. Tulis YYYY-MM-DD (contoh 2026-03-15), tahun 2000-2099.');
+        $dv->setFormula1('36526');   // 2000-01-01
+        $dv->setFormula2('73050');   // 2099-12-31
+        $ws->setDataValidation($range, $dv);
+    }
+
+    /** Tambah aturan pewarnaan bersyarat (rumus relatif terhadap sel kiri-atas $range). */
+    private function addCondition(Worksheet $ws, string $range, string $formula, string $fillArgb, string $fontArgb): void
+    {
+        $c = new Conditional();
+        $c->setConditionType(Conditional::CONDITION_EXPRESSION);
+        $c->addCondition($formula);
+        $c->getStyle()->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB($fillArgb);
+        $c->getStyle()->getFill()->getEndColor()->setARGB($fillArgb);
+        $c->getStyle()->getFont()->getColor()->setARGB($fontArgb);
+
+        $style = $ws->getStyle($range);
+        $all   = $style->getConditionalStyles();
+        $all[] = $c;
+        $style->setConditionalStyles($all);
+    }
+
+    /**
+     * Rumus kolom cek_baris untuk satu baris. Setiap aturan = [kondisi bermasalah, pesan];
+     * pesan pertama yang kondisinya benar yang ditampilkan, bila tidak ada = "OK".
+     * Aturan ini sengaja disamakan dengan validasi di process().
+     *
+     * @param array<string,string> $c  key kolom => huruf kolom
+     */
+    private function rowCheckFormula(array $c, array $ref, int $r, int $last): string
+    {
+        $X = fn (string $k) => $c[$k] . $r;
+        $rg = function (string $letter, string $key) use ($ref) {
+            $n = max(2, count($ref[$key]) + 1);
+
+            return self::SHEET_REF . '!$' . $letter . '$2:$' . $letter . '$' . $n;
+        };
+        $notIn = fn (string $k, string $letter, string $key) => 'COUNTIF(' . $rg($letter, $key) . ',' . $X($k) . ')=0';
+        $colRange = fn (string $k) => '$' . $c[$k] . '$2:$' . $c[$k] . '$' . $last;
+        $filled = fn (string $k) => $X($k) . '<>""';
+
+        $rules = [];
+
+        // 1. kolom wajib (header merah)
+        foreach (['nama', 'username', 'join_date', 'jenis_program', 'program_paket', 'enrollment_date', 'status_enrollment'] as $k) {
+            $rules[] = ['LEN(TRIM(' . $X($k) . '))=0', "{$k} wajib diisi"];
+        }
+
+        // 2. username
+        $u = $X('username');
+        $rules[] = [
+            'OR(LEN(' . $u . ')<3,LEN(' . $u . ')>100,SUMPRODUCT((ROW($A$1:$A$100)<=LEN(' . $u . '))*ISERROR(FIND(MID(LOWER(' . $u . '),ROW($A$1:$A$100),1),"abcdefghijklmnopqrstuvwxyz0123456789._-")))>0)',
+            'username: 3-100 karakter, huruf/angka/. _ - saja, tanpa spasi',
+        ];
+
+        // 3. isi dropdown harus ada di sheet Referensi (menangkap isian hasil paste)
+        $rules[] = [$notIn('jenis_program', 'B', 'jenis_program'), 'jenis_program: pilih Reguler / Private'];
+        $rules[] = [$notIn('status_enrollment', 'C', 'status_enrollment'), 'status_enrollment tidak valid: pilih dari dropdown'];
+        $rules[] = ['AND(' . $filled('status_siswa') . ',' . $notIn('status_siswa', 'A', 'status_siswa') . ')', 'status_siswa: pilih Active / Inactive / Graduated'];
+        $rules[] = ['AND(' . $filled('payment_scheme') . ',' . $notIn('payment_scheme', 'D', 'payment_scheme') . ')', 'payment_scheme: pilih Lunas / Termin'];
+        $rules[] = ['AND(' . $filled('gender') . ',' . $notIn('gender', 'E', 'gender') . ')', 'gender: pilih Male / Female'];
+
+        // 4. program / paket / level
+        $rules[] = ['AND(' . $X('jenis_program') . '="Reguler",' . $X('program') . '="")', 'Reguler: kolom program wajib diisi'];
+        $rules[] = ['AND(' . $filled('program') . ',' . $notIn('program', 'F', 'program') . ')', 'program tidak ada di sheet Referensi'];
+        $rules[] = [
+            'IF(' . $X('jenis_program') . '="Reguler",COUNTIF(' . $rg('H', 'paket_reguler') . ',' . $X('program_paket') . ')=0,'
+            . 'IF(' . $X('jenis_program') . '="Private",COUNTIF(' . $rg('I', 'paket_private') . ',' . $X('program_paket') . ')=0,FALSE))',
+            'program_paket tidak cocok dengan jenis_program (lihat Referensi)',
+        ];
+        $rules[] = ['AND(' . $filled('level_saat_ini') . ',' . $X('program') . '="")', 'level_saat_ini butuh kolom program'];
+        $rules[] = ['AND(' . $filled('level_saat_ini') . ',' . $notIn('level_saat_ini', 'G', 'level_saat_ini') . ')', 'level_saat_ini tidak ada di Referensi (Kategori - Level)'];
+
+        // 5. tanggal (angka tanggal 2000-2099; teks / format salah ditolak)
+        foreach (self::DATE_KEYS as $k) {
+            $x = $X($k);
+            $rules[] = ['AND(' . $x . '<>"",OR(NOT(ISNUMBER(' . $x . ')),' . $x . '<36526,' . $x . '>73050))', "{$k}: tanggal tidak valid (YYYY-MM-DD)"];
+        }
+        $rules[] = [
+            'AND(ISNUMBER(' . $X('last_class_date') . '),ISNUMBER(' . $X('enrollment_date') . '),' . $X('last_class_date') . '<' . $X('enrollment_date') . ')',
+            'last_class_date lebih awal dari enrollment_date',
+        ];
+
+        // 6. angka
+        $t = $X('termin_count');
+        $rules[] = ['AND(' . $t . '<>"",IF(ISNUMBER(' . $t . '),OR(' . $t . '<2,' . $t . '>12,' . $t . '<>INT(' . $t . ')),TRUE))', 'termin_count harus bilangan bulat 2-12'];
+        $pt = $X('points');
+        $rules[] = ['AND(' . $pt . '<>"",IF(ISNUMBER(' . $pt . '),OR(' . $pt . '<0,' . $pt . '<>INT(' . $pt . ')),TRUE))', 'points harus bilangan bulat >= 0'];
+        foreach (self::MONEY_KEYS as $k) {
+            $m = $X($k);
+            $rules[] = ['AND(' . $m . '<>"",IF(ISNUMBER(' . $m . '),' . $m . '<0,TRUE))', "{$k} harus angka >= 0"];
+        }
+        $rules[] = [
+            'AND(' . $X('payment_scheme') . '="Lunas",COUNTA(' . $X('jatuh_tempo_termin_2') . ':' . $X('jatuh_tempo_termin_6') . ')>0)',
+            'Lunas: jatuh_tempo_termin_2 s/d 6 harus kosong',
+        ];
+
+        // 7. aturan status
+        $L = $X('status_enrollment');
+        $E = $X('status_siswa');
+        $K = $X('last_class_date');
+        $rules[] = ['AND(' . $L . '="Waiting Class",' . $K . '<>"")', 'Waiting Class: last_class_date harus kosong'];
+        $rules[] = ['AND(OR(' . $L . '="Waiting Class",' . $L . '="Active"),' . $E . '<>"",' . $E . '<>"Active")', 'Waiting Class / Active: status_siswa harus Active'];
+        $rules[] = ['AND(' . $L . '="Completed",' . $K . '="")', 'Completed: last_class_date wajib diisi'];
+        $running = 'COUNTIFS(' . $colRange('username') . ',' . $X('username') . ',' . $colRange('status_enrollment') . ',"Waiting Class")'
+            . '+COUNTIFS(' . $colRange('username') . ',' . $X('username') . ',' . $colRange('status_enrollment') . ',"Active")';
+        $rules[] = ['AND(' . $E . '="Active",' . $L . '<>"Waiting Class",' . $L . '<>"Active",' . $running . '=0)', 'Tidak ada enrollment berjalan: status_siswa harus Inactive/Graduated'];
+
+        // 8. data diri, password, baris kembar
+        $diri = 'COUNTA(' . $X('gender') . ':' . $X('phone') . ')';
+        $rules[] = ['AND(' . $diri . '>0,' . $diri . '<3)', 'Data Diri: gender, birth_date, phone harus diisi semua'];
+        $rules[] = ['AND(' . $filled('password') . ',LEN(' . $X('password') . ')<6)', 'password minimal 6 karakter'];
+        $rules[] = [
+            'COUNTIFS(' . $colRange('username') . ',' . $X('username') . ',' . $colRange('program_paket') . ',' . $X('program_paket') . ',' . $colRange('enrollment_date') . ',' . $X('enrollment_date') . ')>1',
+            'Baris kembar (username + paket + enrollment_date sama)',
+        ];
+
+        $body = '"OK"';
+        foreach (array_reverse($rules) as [$cond, $msg]) {
+            $body = 'IF(' . $cond . ',"' . $msg . '",' . $body . ')';
+        }
+        $first = $c['username'];
+        $lastC = end($c);
+
+        return '=IF(COUNTA(' . $c['nama'] . $r . ',' . $first . $r . ':' . $lastC . $r . ')=0,"",IFERROR(' . $body . ',"Isi baris tidak terbaca, periksa ulang"))';
     }
 
     private function dropdown(Worksheet $ws, string $range, string $formula, string $message): void
