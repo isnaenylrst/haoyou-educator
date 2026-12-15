@@ -53,7 +53,7 @@ class GrammarController extends Controller
 
         $stars = GrammarStars::forUser(auth()->id());
 
-        return view('siswa.grammar.list', [
+        return view('Siswa.grammar.list', [
             'title'      => 'Grammar List',
             'parent'     => 'Belajar Grammar',
             'subtitle'   => 'Daftar pola grammar lengkap dengan fungsi, pola, dan contoh kalimat.',
@@ -89,7 +89,7 @@ class GrammarController extends Controller
 
     public function traps()
     {
-        return view('siswa.grammar.traps', [
+        return view('Siswa.grammar.traps', [
             'title'    => 'Grammar Traps',
             'parent'   => 'Belajar Grammar',
             'subtitle' => 'Grammar atau kata yang sering bikin salah walaupun kelihatannya gampang.',
@@ -103,7 +103,7 @@ class GrammarController extends Controller
         $answers   = GrammarProgress::where('user_id', auth()->id())
             ->where('kind', 'test')->pluck('choice', 'item_no')->all();
 
-        return view('siswa.grammar.test', [
+        return view('Siswa.grammar.test', [
             'title'     => 'Grammar Test',
             'parent'    => 'Belajar Grammar',
             'subtitle'  => 'Pilih jawaban hanzi yang benar untuk tiap soal.',
