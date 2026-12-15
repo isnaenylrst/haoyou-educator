@@ -1044,6 +1044,15 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
     Route::prefix('siswa')->group(function () {
         Route::get('/', [SiswaController::class, 'index'])
             ->name('siswa');
+
+        // Import / Export siswa (harus di atas route /{siswa} agar tidak tertangkap sebagai ID siswa)
+        Route::get('/import/template', [SiswaController::class, 'importTemplate'])
+            ->name('siswa.import.template');
+        Route::get('/export', [SiswaController::class, 'exportSiswa'])
+            ->name('siswa.export');
+        Route::post('/import', [SiswaController::class, 'importSiswa'])
+            ->name('siswa.import');
+
         Route::get('/{siswa}/edit', [SiswaController::class, 'edit'])
             ->name('siswa.edit');
         Route::put('/{siswa}', [SiswaController::class, 'update'])
@@ -1121,13 +1130,6 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.replacement.bill.invoice');
         Route::put('/siswa/{siswa}/akun', [SiswaController::class, 'updateAccount'])
             ->name('siswa.account');
-
-        Route::get('siswa/import/template', [SiswaController::class, 'importTemplate'])
-            ->name('siswa.import.template');
-        Route::get('siswa/export', [SiswaController::class, 'exportSiswa'])
-            ->name('siswa.export');
-        Route::post('siswa/import', [SiswaController::class, 'importSiswa'])
-            ->name('siswa.import');
     });
 
     // ENROLLMENTS

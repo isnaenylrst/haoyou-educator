@@ -2792,19 +2792,47 @@ class SiswaController extends Controller
     /** Unduh template impor (kosong, dengan dropdown & sheet Referensi dari database). */
     public function importTemplate(StudentImportExportService $svc)
     {
-        return response()
-            ->download($svc->template(), 'template-impor-siswa.xlsx')
-            ->deleteFileAfterSend(true);
+        try {
+            return response()
+                ->download($svc->template(), 'template-impor-siswa.xlsx')
+                ->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            Log::error('Gagal membuat template impor siswa', [
+                'exception' => get_class($e),
+                'error'     => $e->getMessage(),
+                'location'  => $e->getFile() . ':' . $e->getLine(),
+            ]);
+
+            $msg = ! class_exists(\ZipArchive::class)
+                ? 'Gagal membuat template: ekstensi PHP zip belum aktif di server.'
+                : 'Gagal mengunduh template siswa. Silakan coba lagi atau periksa log server.';
+
+            return redirect()->route('admin.siswa')->with('error', $msg);
+        }
     }
 
     /** Export semua enrollment siswa (format kolom sama dengan template, bisa diimpor ulang). */
     public function exportSiswa(Request $request, StudentImportExportService $svc)
     {
-        $path = $svc->export($request->only('status'));
+        try {
+            $path = $svc->export($request->only('status'));
 
-        return response()
-            ->download($path, 'data-siswa-' . now()->format('Ymd-His') . '.xlsx')
-            ->deleteFileAfterSend(true);
+            return response()
+                ->download($path, 'data-siswa-' . now()->format('Ymd-His') . '.xlsx')
+                ->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            Log::error('Gagal export data siswa', [
+                'exception' => get_class($e),
+                'error'     => $e->getMessage(),
+                'location'  => $e->getFile() . ':' . $e->getLine(),
+            ]);
+
+            $msg = ! class_exists(\ZipArchive::class)
+                ? 'Gagal export data siswa: ekstensi PHP zip belum aktif di server.'
+                : 'Gagal meng-export data siswa. Silakan coba lagi atau periksa log server.';
+
+            return redirect()->route('admin.siswa')->with('error', $msg);
+        }
     }
 
     /**
@@ -2824,9 +2852,23 @@ class SiswaController extends Controller
 
         $commit = $request->input('mode') === 'import';
 
-        $report = $svc->process($request->file('file')->getRealPath(), $commit);
-        $report['mode'] = $request->input('mode');
+        try {
+            $report = $svc->process($request->file('file')->getPathname(), $commit);
+            $report['mode'] = $request->input('mode');
 
-        return redirect()->route('admin.siswa')->with('import_report', $report);
-    }   
+            return redirect()->route('admin.siswa')->with('import_report', $report);
+        } catch (\Throwable $e) {
+            Log::error('Gagal memproses impor siswa', [
+                'exception' => get_class($e),
+                'error'     => $e->getMessage(),
+                'location'  => $e->getFile() . ':' . $e->getLine(),
+            ]);
+
+            $msg = ! class_exists(\ZipArchive::class)
+                ? 'Gagal memproses file Excel: ekstensi PHP zip belum aktif di server.'
+                : 'Terjadi kesalahan saat memproses file impor siswa. Silakan periksa log server.';
+
+            return redirect()->route('admin.siswa')->with('error', $msg);
+        }
+    }
 }

@@ -239,79 +239,94 @@ class StudentImportExportService
         ];
 
         /* ---------- 1. baca file ---------- */
+        $book = null;
         try {
             $reader = IOFactory::createReader('Xlsx');
             $reader->setReadDataOnly(true);
             $book  = $reader->load($path);
             $sheet = $book->getSheetByName(self::SHEET_DATA);
+
+            if (! $sheet) {
+                $report['fatal'] = "Sheet '" . self::SHEET_DATA . "' tidak ditemukan. Gunakan template dari tombol Template.";
+
+                return $report;
+            }
+
+            $highestRow = $sheet->getHighestDataRow();
+            if ($highestRow < 2) {
+                $report['fatal'] = 'Sheet Data Siswa masih kosong.';
+
+                return $report;
+            }
+
+            $highestColIndex = min(Coordinate::columnIndexFromString($sheet->getHighestDataColumn()), 60);
+            $highestCol      = Coordinate::stringFromColumnIndex($highestColIndex);
+            $headerRow       = $sheet->rangeToArray("A1:{$highestCol}1", null, false, false, false)[0] ?? [];
+
+            /* ---------- 2. petakan header ---------- */
+            $map = []; // key => huruf kolom Excel (cek_baris diabaikan)
+            foreach ($headerRow as $i => $h) {
+                $key = $this->headerKey($h);
+                if ($key !== null && ! isset($map[$key])) {
+                    $map[$key] = Coordinate::stringFromColumnIndex($i + 1);
+                }
+            }
+            $missing = [];
+            foreach (self::COLUMNS as $key => [$header, $required]) {
+                if ($required && ! isset($map[$key])) {
+                    $missing[] = $header;
+                }
+            }
+            if ($missing) {
+                $report['fatal'] = 'Kolom wajib tidak ditemukan: ' . implode(', ', $missing)
+                    . '. Jangan mengubah / menghapus header; unduh ulang template.';
+
+                return $report;
+            }
+
+            /* ---------- 3. kumpulkan baris tidak kosong ---------- */
+            $items = [];
+            $allKeys = array_keys(self::COLUMNS);
+            for ($r = 2; $r <= $highestRow; $r++) {
+                $row = [];
+                $any = false;
+                foreach ($allKeys as $key) {
+                    $rawVal = null;
+                    if (isset($map[$key])) {
+                        $coord = $map[$key] . $r;
+                        if ($sheet->cellExists($coord)) {
+                            $rawVal = $sheet->getCell($coord)->getValue();
+                        }
+                    }
+                    $v = $this->cleanCell($rawVal, $key);
+                    $row[$key] = $v;
+                    $any = $any || $v !== null;
+                }
+                if (! $any) {
+                    continue;
+                }
+                $items[] = ['line' => $r, 'd' => $row];
+                if (count($items) > self::MAX_ROWS) {
+                    $report['fatal'] = 'Maksimal ' . self::MAX_ROWS . ' baris per file. Pecah menjadi beberapa file.';
+
+                    return $report;
+                }
+            }
         } catch (\Throwable $e) {
             Log::warning('Impor siswa: file tidak terbaca', ['error' => $e->getMessage()]);
             $report['fatal'] = 'File tidak bisa dibaca. Pastikan file berformat .xlsx dan berasal dari template.';
 
             return $report;
-        }
-
-        if (! $sheet) {
-            $report['fatal'] = "Sheet '" . self::SHEET_DATA . "' tidak ditemukan. Gunakan template dari tombol Template.";
-
-            return $report;
-        }
-
-        $grid = $sheet->toArray(null, false, false, false); // tanpa menghitung formula (cek_baris diabaikan)
-        if (count($grid) < 2) {
-            $report['fatal'] = 'Sheet Data Siswa masih kosong.';
-
-            return $report;
-        }
-
-        /* ---------- 2. petakan header ---------- */
-        $map = [];
-        foreach ($grid[0] as $i => $h) {
-            $key = $this->headerKey($h);
-            if ($key !== null && ! isset($map[$key])) {
-                $map[$key] = $i;
+        } finally {
+            if ($book instanceof Spreadsheet) {
+                $book->disconnectWorksheets();
             }
-        }
-        $missing = [];
-        foreach (self::COLUMNS as $key => [$header, $required]) {
-            if ($required && ! isset($map[$key])) {
-                $missing[] = $header;
-            }
-        }
-        if ($missing) {
-            $report['fatal'] = 'Kolom wajib tidak ditemukan: ' . implode(', ', $missing)
-                . '. Jangan mengubah / menghapus header; unduh ulang template.';
-
-            return $report;
-        }
-
-        /* ---------- 3. kumpulkan baris tidak kosong ---------- */
-        $items = [];
-        foreach ($grid as $idx => $raw) {
-            if ($idx === 0) {
-                continue;
-            }
-            $row = [];
-            $any = false;
-            foreach (array_keys(self::COLUMNS) as $key) {
-                $v = isset($map[$key]) ? $this->cleanCell($raw[$map[$key]] ?? null, $key) : null;
-                $row[$key] = $v;
-                $any = $any || $v !== null;
-            }
-            if (! $any) {
-                continue;
-            }
-            $items[] = ['line' => $idx + 1, 'd' => $row];
+            unset($book, $sheet);
         }
 
         $report['total'] = count($items);
         if ($report['total'] === 0) {
             $report['fatal'] = 'Tidak ada baris data pada sheet Data Siswa.';
-
-            return $report;
-        }
-        if ($report['total'] > self::MAX_ROWS) {
-            $report['fatal'] = 'Maksimal ' . self::MAX_ROWS . ' baris per file (file ini ' . $report['total'] . ' baris). Pecah menjadi beberapa file.';
 
             return $report;
         }
@@ -998,26 +1013,55 @@ class StudentImportExportService
         $ref = $this->referenceLists($forExport);
 
         $book = new Spreadsheet();
-        $help = $book->getActiveSheet();
-        $help->setTitle(self::SHEET_HELP);
-        $data = $book->createSheet();
-        $data->setTitle(self::SHEET_DATA);
-        $refSheet = $book->createSheet();
-        $refSheet->setTitle(self::SHEET_REF);
+        $base = false;
+        $path = null;
+        try {
+            $help = $book->getActiveSheet();
+            $help->setTitle(self::SHEET_HELP);
+            $data = $book->createSheet();
+            $data->setTitle(self::SHEET_DATA);
+            $refSheet = $book->createSheet();
+            $refSheet->setTitle(self::SHEET_REF);
 
-        $this->fillHelp($help);
-        $this->fillRef($book, $refSheet, $ref);
-        $last = $this->fillData($data, $rows, $ref);
+            $this->fillHelp($help);
+            $this->fillRef($book, $refSheet, $ref);
+            $this->fillData($data, $rows, $ref);
 
-        $book->setActiveSheetIndexByName(self::SHEET_DATA);
+            $book->setActiveSheetIndexByName(self::SHEET_DATA);
 
-        $base = tempnam(sys_get_temp_dir(), 'siswa_');
-        $path = $base . '.xlsx';
-        (new Xlsx($book))->save($path);
-        @unlink($base);
-        $book->disconnectWorksheets();
+            $tmpDir = storage_path('app/temp');
+            if (! is_dir($tmpDir)) {
+                @mkdir($tmpDir, 0775, true);
+            }
+            if (! is_dir($tmpDir) || ! is_writable($tmpDir)) {
+                $tmpDir = sys_get_temp_dir();
+            }
 
-        return $path;
+            $base = tempnam($tmpDir, 'siswa_');
+            if ($base === false) {
+                throw new \RuntimeException('Gagal membuat file sementara di ' . $tmpDir);
+            }
+            $path = $base . '.xlsx';
+
+            // Jangan pra-hitung 1000+ formula cek_baris di PHP (bisa timeout / OOM / Calculation\Exception);
+            // biarkan Excel / Google Sheets menghitung otomatis saat file dibuka.
+            $writer = new Xlsx($book);
+            $writer->setPreCalculateFormulas(false);
+            $writer->save($path);
+            @unlink($base);
+
+            return $path;
+        } catch (\Throwable $e) {
+            if (is_string($base) && file_exists($base)) {
+                @unlink($base);
+            }
+            if (is_string($path) && file_exists($path)) {
+                @unlink($path);
+            }
+            throw $e;
+        } finally {
+            $book->disconnectWorksheets();
+        }
     }
 
     private function fillHelp(Worksheet $ws): void
@@ -1192,7 +1236,17 @@ class StudentImportExportService
                 }
                 $addr = Coordinate::stringFromColumnIndex($idx($ci)) . $r;
                 if (in_array($k, self::DATE_KEYS, true)) {
-                    $ws->setCellValue($addr, XlDate::PHPToExcel(Carbon::parse($v)->startOfDay()));
+                    try {
+                        $dt = Carbon::parse($v)->startOfDay();
+                        $xl = $dt->year >= 1900 ? XlDate::PHPToExcel($dt) : false;
+                        if ($xl !== false) {
+                            $ws->setCellValue($addr, $xl);
+                        } else {
+                            $ws->setCellValueExplicit($addr, (string) $v, DataType::TYPE_STRING);
+                        }
+                    } catch (\Throwable) {
+                        $ws->setCellValueExplicit($addr, (string) $v, DataType::TYPE_STRING);
+                    }
                 } elseif (in_array($k, self::TEXT_KEYS, true) || in_array($k, ['nama', 'program_paket', 'catatan', 'address', 'school', 'parent_name'], true)) {
                     $ws->setCellValueExplicit($addr, (string) $v, DataType::TYPE_STRING);
                 } else {
