@@ -37,13 +37,6 @@ class ClassSessionRescheduleService
             $this->assertNoOpenLeave($session);
             $this->assertSlotFree($session, $slot, [$session->id]);
 
-            // Urutan pertemuan kelas tidak boleh terbalik (ke-3 sebelum ke-2, dst).
-            if ($session->kind === 'Regular' && $session->class_id) {
-                $this->assertOrderKept($session->class_id, [
-                    $session->id => ['date' => $slot['date'], 'start' => $slot['start']],
-                ]);
-            }
-
             // Di luar jam tersedia guru: boleh, tapi admin harus mencentang konfirmasi.
             if ($session->teacher_id
                 && empty($data['confirm_outside_availability'])
@@ -59,6 +52,12 @@ class ClassSessionRescheduleService
             }
 
             $this->move($session, $slot, $data['reason'] ?? null);
+
+            // Pertemuan boleh dipindah melewati pertemuan lain; nomor pertemuan menyesuaikan urutan tanggal.
+            if ($session->kind === 'Regular' && $session->class_id) {
+                $this->renumberAfterMove((int) $session->class_id, (int) $session->id);
+            }
+
             $this->refreshClassEndDate($session->class_id);
 
             return $session->fresh();
@@ -218,6 +217,63 @@ class ClassSessionRescheduleService
     /* ---------------------------------------------------------- */
 
     /**
+     * Setelah satu pertemuan Regular dipindah, nomor pertemuan kelas disesuaikan supaya tetap urut
+     * menurut tanggal + jam. Contoh: ke-1 Senin dan ke-2 Rabu, ke-1 dipindah ke Kamis -> Rabu jadi
+     * ke-1 dan Kamis jadi ke-2. Kumpulan nomornya tidak berubah (celah nomor tetap), hanya tukar posisi.
+     * Hanya pertemuan yang dipindah yang dicari posisinya; data lama yang sudah tidak urut tidak disentuh.
+     * Pertemuan yang nomornya harus berubah tapi sudah punya jurnal / selesai tidak boleh dinomori ulang.
+     */
+    private function renumberAfterMove(int $classId, int $movedId): void
+    {
+        $all = ClassSession::where('class_id', $classId)
+            ->where('kind', 'Regular')
+            ->where('status', '!=', 'Cancelled')
+            ->whereNotNull('session_number')
+            ->orderBy('session_number')
+            ->get();
+
+        $moved = $all->firstWhere('id', $movedId);
+        if (! $moved) {
+            return;
+        }
+
+        $at = fn (ClassSession $s) => $s->session_date->toDateString() . ' ' . substr((string) $s->start_time, 0, 8);
+
+        $others  = $all->reject(fn (ClassSession $s) => $s->id === $movedId)->values();
+        $movedAt = $at($moved);
+        $pos     = $others->filter(fn (ClassSession $s) => $at($s) < $movedAt)->count();
+
+        $order = $others->slice(0, $pos)->push($moved)->concat($others->slice($pos))->values();
+        $nums  = $all->pluck('session_number')->all();   // sudah menaik (orderBy session_number)
+
+        $changes = [];   // id => nomor baru
+        foreach ($order as $i => $s) {
+            if ((int) $s->session_number !== (int) $nums[$i]) {
+                $changes[$s->id] = (int) $nums[$i];
+            }
+        }
+
+        if (! $changes) {
+            return;
+        }
+
+        foreach ($order as $s) {
+            if (isset($changes[$s->id]) && $s->isLocked()) {
+                throw ValidationException::withMessages([
+                    'session_date' => "Urutan pertemuan berubah, tetapi pertemuan ke-{$s->session_number} sudah punya jurnal / selesai "
+                        . 'sehingga nomornya tidak bisa diganti. Pilih tanggal yang tidak melewati pertemuan tersebut.',
+                ]);
+            }
+        }
+
+        // Kosongkan dulu supaya aman bila ada unique index (class_id, session_number), lalu isi nomor baru.
+        ClassSession::whereIn('id', array_keys($changes))->update(['session_number' => null]);
+        foreach ($changes as $id => $number) {
+            ClassSession::whereKey($id)->update(['session_number' => $number]);
+        }
+    }
+
+    /**
      * Pastikan urutan pertemuan Regular satu kelas (menurut session_number) tetap
      * menaik setelah pemindahan. Hanya pasangan yang melibatkan pertemuan yang
      * dipindah yang diperiksa, jadi data lama yang sudah tidak urut tidak ikut memblokir.
@@ -259,10 +315,14 @@ class ClassSessionRescheduleService
         $minutes = abs((int) Carbon::parse($s->start_time)->diffInMinutes(Carbon::parse($s->end_time)));
         $start   = Carbon::parse($data['start_time']);
 
-        $room = $s->location_type === 'Studio' ? ($data['room'] ?? $s->room) : $s->room;
+        // Ruangan opsional: kolom ruangan di form dikosongkan = belum diisi (null), bisa diisi nanti.
+        // Bila form tidak mengirim kolom ruangan sama sekali, ruangan lama dipertahankan.
+        $room = $s->location_type === 'Studio' && array_key_exists('room', $data)
+            ? (trim((string) $data['room']) === '' ? null : $data['room'])
+            : $s->room;
 
-        if ($s->location_type === 'Studio' && (empty($room) || $room === 'Online')) {
-            throw ValidationException::withMessages(['room' => 'Pilih ruangan untuk pertemuan offline.']);
+        if ($s->location_type === 'Studio' && $room === 'Online') {
+            throw ValidationException::withMessages(['room' => 'Pertemuan offline tidak bisa memakai ruangan "Online". Kosongkan atau pilih ruangan studio.']);
         }
 
         return [
@@ -385,7 +445,8 @@ class ClassSessionRescheduleService
             );
         }
 
-        if ($s->location_type === 'Studio') {
+        // Ruangan kosong (belum diisi) tidak bisa bentrok, jadi tidak dicek
+        if ($s->location_type === 'Studio' && filled($slot['room'] ?? null)) {
             $this->schedules->assertRoomFreeOn(
                 $slot['room'], $slot['date'], $slot['start'], $slot['end'], $ignoreIds
             );

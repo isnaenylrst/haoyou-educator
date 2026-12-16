@@ -21,7 +21,7 @@
         {{-- JUDUL --}}
         <h2 class="text-center text-[22px] font-semibold mb-1.5"
             style="color:#000000">
-            Masuk Portal Siswa
+            Masuk Ke Akun Anda
         </h2>
 
         <p class="text-center text-[12.5px] mb-7"

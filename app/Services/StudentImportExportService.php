@@ -88,7 +88,6 @@ class StudentImportExportService
         'registration_fee'     => ['registration_fee', false, 16],
         'activity_fee'         => ['activity_fee', false, 13],
         'discount'             => ['discount', false, 11],
-        'activity_fee_paid_at' => ['activity_fee_paid_at', false, 20],
         'points'               => ['points', false, 9],
         'catatan'              => ['catatan', false, 32],
         'gender'               => ['gender', false, 10],
@@ -124,10 +123,18 @@ class StudentImportExportService
     ];
 
     private const DATE_KEYS  = [
-        'join_date', 'enrollment_date', 'last_class_date', 'activity_fee_paid_at', 'birth_date',
+        'join_date', 'enrollment_date', 'last_class_date', 'birth_date',
         'jatuh_tempo_pendaftaran', 'jatuh_tempo_aktivitas', 'jatuh_tempo_termin_1', 'jatuh_tempo_termin_2',
         'jatuh_tempo_termin_3', 'jatuh_tempo_termin_4', 'jatuh_tempo_termin_5', 'jatuh_tempo_termin_6',
     ];
+
+    /** Batas tahun tanggal: umum 2000-2099, khusus birth_date mulai 1900 (siswa dewasa lahir sebelum 2000). */
+    private const DATE_MIN_YEAR   = 2000;
+    private const BIRTH_MIN_YEAR  = 1900;
+    private const SERIAL_MIN      = 36526;   // 2000-01-01
+    private const SERIAL_MIN_BIRTH = 1;      // 1900-01-01
+    private const SERIAL_MAX      = 73050;   // 2099-12-31
+
     private const TEXT_KEYS  = ['username', 'password', 'phone', 'parent_phone'];
     private const MONEY_KEYS = ['registration_fee', 'activity_fee', 'discount'];
 
@@ -162,7 +169,6 @@ class StudentImportExportService
             ->orderBy('s.id')->orderBy('e.enrollment_date')->orderBy('e.id')
             ->select([
                 's.name', 'u.username', 's.join_date', 's.status as student_status', 's.points',
-                's.activity_fee_paid_at',
                 'l.level_name', 'lc.category_name', 'lp.program_name as level_program',
                 'e.private_package_id', 'e.enrollment_date', 'e.last_class_date',
                 'e.status as enrollment_status', 'e.payment_scheme', 'e.termin_count',
@@ -203,7 +209,6 @@ class StudentImportExportService
                 'registration_fee'     => (float) $r->registration_fee ?: null,
                 'activity_fee'         => (float) $r->activity_fee ?: null,
                 'discount'             => (float) $r->discount ?: null,
-                'activity_fee_paid_at' => $r->activity_fee_paid_at,
                 'points'               => $r->points ?: null,
                 'catatan'              => $r->notes,
                 'gender'               => $r->gender,
@@ -362,7 +367,7 @@ class StudentImportExportService
             foreach (array_chunk($userIds, 500) as $chunk) {
                 $rows = DB::table('students')->whereIn('user_id', $chunk)->get([
                     'id', 'user_id', 'candidate_student_id', 'current_level_id', 'name',
-                    'points', 'join_date', 'activity_fee_paid_at', 'status',
+                    'points', 'join_date', 'status',
                 ]);
                 foreach ($rows as $st) {
                     $studentRows[$st->user_id]   = $st;
@@ -484,9 +489,9 @@ class StudentImportExportService
                     $dates[$k] = null;
                     continue;
                 }
-                $dt = $this->parseDate($d[$k]);
+                $dt = $this->parseDate($d[$k], $this->minYearFor($k));
                 if (! $dt) {
-                    $bad = "{$k} '{$d[$k]}' bukan tanggal yang valid (gunakan YYYY-MM-DD).";
+                    $bad = "{$k} '{$d[$k]}' bukan tanggal yang valid (gunakan DD-MM-YYYY, contoh 15-03-2026).";
                     break;
                 }
                 $dates[$k] = $dt;
@@ -685,7 +690,6 @@ class StudentImportExportService
                     'current_level_id'     => $levelId,
                     'points'               => $points,
                     'join_date'            => $dates['join_date'],
-                    'activity_fee_paid_at' => $dates['activity_fee_paid_at'],
                     'status'               => $stStudent,
                 ], $notNull));
 
@@ -874,7 +878,6 @@ class StudentImportExportService
                         'name'                 => $d['nama'],
                         'points'               => $v['points'],
                         'join_date'            => $v['dates']['join_date'],
-                        'activity_fee_paid_at' => $v['dates']['activity_fee_paid_at'],
                         'status'               => $v['st_student'],
                         'created_at'           => $now,
                         'updated_at'           => $now,
@@ -1076,7 +1079,7 @@ class StudentImportExportService
             ['4. Kolom bertanda dropdown WAJIB dipilih dari daftar (jenis_program, program, program_paket, level_saat_ini, status, payment_scheme, gender). Isi tidak boleh diketik bebas.', null],
             ['5. program_paket berisi semua paket. Jenis Reguler: pilih paket Reguler milik program yang dipilih (kolom program wajib diisi). Jenis Private: pilih paket Private. Paket yang tidak cocok ditolak saat impor.', null],
             ['6. level_saat_ini berformat "Kategori - Level" (contoh: Hudie - 1B, HSK Class - HSK 1). Kolom program wajib terisi bila level diisi.', null],
-            ['7. Tanggal ditulis YYYY-MM-DD (contoh 2026-03-15). Isian yang bukan tanggal ditolak Excel, dan bila ditempel (paste) sel menjadi merah + cek_baris menolak. Kolom phone / parent_phone berformat teks agar angka 0 di depan tidak hilang.', null],
+            ['7. Tanggal ditulis DD-MM-YYYY (contoh 15-03-2026). Isian yang bukan tanggal ditolak Excel, dan bila ditempel (paste) sel menjadi merah + cek_baris menolak. Kolom phone / parent_phone berformat teks agar angka 0 di depan tidak hilang.', null],
             ["8. Perhatikan kolom 'cek_baris' (sebelah kolom nama, ikut terkunci saat scroll): semua baris harus 'OK' sebelum diunggah. Isinya memeriksa kolom wajib, isi dropdown / Referensi, format tanggal, angka, dan aturan status. Kolom ini hanya pembantu dan tidak dibaca saat impor. Sel tanggal yang salah format diberi warna merah.", null],
             ['', null],
             ['ATURAN STATUS ENROLLMENT (kolom status_enrollment WAJIB diisi)', 'h'],
@@ -1096,9 +1099,8 @@ class StudentImportExportService
             ['- Sel yang DIKOSONGKAN tidak menghapus / menimpa data lama; hanya sel yang terisi yang mengubah database. Password lama hanya berganti bila kolom password diisi.', null],
             ['- Baris yang isinya sama dengan database dihitung "tidak berubah". Hasil Export boleh diedit lalu diimpor kembali.', null],
             ['- Program gabungan diatur di data paket (gabungan_kelompok, lihat kolom K sheet Referensi), bukan di Excel. Siswa yang ikut 2 paket sekelompok digabung otomatis di formulir dan invoice bila ada 2 baris dengan username sama, enrollment_date sama, dan status Waiting Class. Seperti di sistem: biaya pendaftaran / aktivitas diisi di baris pertama saja; payment_scheme, termin_count, dan jatuh_tempo_* sama di kedua baris.', null],
-            ['- Jatuh tempo (kolom jatuh_tempo_*) tampil di formulir dan invoice. Format YYYY-MM-DD. jatuh_tempo_termin_1 juga dipakai sebagai jatuh tempo Lunas / Pelunasan; termin 2 s/d 6 hanya untuk skema Termin.', null],
+            ['- Jatuh tempo (kolom jatuh_tempo_*) tampil di formulir dan invoice. Format DD-MM-YYYY. jatuh_tempo_termin_1 juga dipakai sebagai jatuh tempo Lunas / Pelunasan; termin 2 s/d 6 hanya untuk skema Termin.', null],
             ["- gender, birth_date, phone ('Data Diri') dipakai membuat data calon siswa yang ditautkan ke siswa. Bila salah satu diisi, ketiganya wajib.", null],
-            ['- activity_fee_paid_at diisi bila siswa sudah pernah membayar biaya aktivitas, supaya tidak ditagih lagi.', null],
             ['- Gunakan tombol "Periksa File" dulu untuk melihat error tanpa menyimpan apa pun.', null],
         ];
         foreach ($lines as $i => [$text, $style]) {
@@ -1217,7 +1219,7 @@ class StudentImportExportService
 
         // format kolom
         foreach (self::DATE_KEYS as $k) {
-            $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode('yyyy-mm-dd');
+            $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode('dd-mm-yyyy');
         }
         foreach (self::TEXT_KEYS as $k) {
             $ws->getStyle("{$col($k)}2:{$col($k)}{$last}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
@@ -1271,7 +1273,7 @@ class StudentImportExportService
             $this->addCondition(
                 $ws,
                 "{$col($k)}2:{$col($k)}{$last}",
-                "AND({$c0}<>\"\",OR(NOT(ISNUMBER({$c0})),{$c0}<36526,{$c0}>73050))",
+                "AND({$c0}<>\"\",OR(NOT(ISNUMBER({$c0})),{$c0}<{$this->minSerialFor($k)},{$c0}>" . self::SERIAL_MAX . '))',
                 'FFFFC7CE',
                 'FF9C0006'
             );
@@ -1307,14 +1309,14 @@ class StudentImportExportService
             $this->numberRule($ws, $range($k), DataValidation::TYPE_DECIMAL, 0, 1000000000, 'Isi angka >= 0 (tanpa Rp / titik).');
         }
         foreach (self::DATE_KEYS as $k) {
-            $this->dateRule($ws, $range($k));
+            $this->dateRule($ws, $range($k), $k);
         }
 
         return $last;
     }
 
-    /** Validasi tanggal: tolak isian yang bukan tanggal (2000-2099) dengan pesan error yang jelas. */
-    private function dateRule(Worksheet $ws, string $range): void
+    /** Validasi tanggal: tolak isian yang bukan tanggal dengan pesan error yang jelas (2000-2099; birth_date 1900-2099). */
+    private function dateRule(Worksheet $ws, string $range, string $key): void
     {
         $dv = new DataValidation();
         $dv->setType(DataValidation::TYPE_DATE);
@@ -1324,11 +1326,11 @@ class StudentImportExportService
         $dv->setShowInputMessage(true);
         $dv->setShowErrorMessage(true);
         $dv->setPromptTitle('Format tanggal');
-        $dv->setPrompt('Tulis YYYY-MM-DD, contoh 2026-03-15.');
+        $dv->setPrompt('Tulis DD-MM-YYYY, contoh 15-03-2026.');
         $dv->setErrorTitle('Tanggal tidak valid');
-        $dv->setError('Format tanggal salah. Tulis YYYY-MM-DD (contoh 2026-03-15), tahun 2000-2099.');
-        $dv->setFormula1('36526');   // 2000-01-01
-        $dv->setFormula2('73050');   // 2099-12-31
+        $dv->setError('Format tanggal salah. Tulis DD-MM-YYYY (contoh 15-03-2026), tahun ' . $this->minYearFor($key) . '-2099.');
+        $dv->setFormula1((string) $this->minSerialFor($key));
+        $dv->setFormula2((string) self::SERIAL_MAX);
         $ws->setDataValidation($range, $dv);
     }
 
@@ -1399,10 +1401,10 @@ class StudentImportExportService
         $rules[] = ['AND(' . $filled('level_saat_ini') . ',' . $X('program') . '="")', 'level_saat_ini butuh kolom program'];
         $rules[] = ['AND(' . $filled('level_saat_ini') . ',' . $notIn('level_saat_ini', 'G', 'level_saat_ini') . ')', 'level_saat_ini tidak ada di Referensi (Kategori - Level)'];
 
-        // 5. tanggal (angka tanggal 2000-2099; teks / format salah ditolak)
+        // 5. tanggal (angka tanggal 2000-2099, birth_date 1900-2099; teks / format salah ditolak)
         foreach (self::DATE_KEYS as $k) {
             $x = $X($k);
-            $rules[] = ['AND(' . $x . '<>"",OR(NOT(ISNUMBER(' . $x . ')),' . $x . '<36526,' . $x . '>73050))', "{$k}: tanggal tidak valid (YYYY-MM-DD)"];
+            $rules[] = ['AND(' . $x . '<>"",OR(NOT(ISNUMBER(' . $x . ')),' . $x . '<' . $this->minSerialFor($k) . ',' . $x . '>' . self::SERIAL_MAX . '))', "{$k}: tanggal tidak valid (DD-MM-YYYY)"];
         }
         $rules[] = [
             'AND(ISNUMBER(' . $X('last_class_date') . '),ISNUMBER(' . $X('enrollment_date') . '),' . $X('last_class_date') . '<' . $X('enrollment_date') . ')',
@@ -1577,10 +1579,20 @@ class StudentImportExportService
         return null;
     }
 
-    /** @return string|null tanggal Y-m-d, atau null bila tidak valid. */
-    private function parseDate(string $s): ?string
+    private function minYearFor(string $key): int
     {
-        if (preg_match('/^\d{5}(\.\d+)?$/', $s)) { // serial Excel (mis. 46100)
+        return $key === 'birth_date' ? self::BIRTH_MIN_YEAR : self::DATE_MIN_YEAR;
+    }
+
+    private function minSerialFor(string $key): int
+    {
+        return $key === 'birth_date' ? self::SERIAL_MIN_BIRTH : self::SERIAL_MIN;
+    }
+
+    /** @return string|null tanggal Y-m-d, atau null bila tidak valid. */
+    private function parseDate(string $s, int $minYear = self::DATE_MIN_YEAR): ?string
+    {
+        if (preg_match('/^\d{1,5}(\.\d+)?$/', $s)) { // serial Excel (mis. 46100 / 29893)
             try {
                 $d = XlDate::excelToDateTimeObject((float) $s);
             } catch (\Throwable) {
@@ -1589,7 +1601,8 @@ class StudentImportExportService
             $out = $d->format('Y-m-d');
         } else {
             $out = null;
-            foreach (['Y-m-d', 'd/m/Y', 'd-m-Y', 'Y/m/d'] as $fmt) {
+            // DD-MM-YYYY utama; Y-m-d tetap diterima agar file Export lama masih bisa diimpor
+            foreach (['d-m-Y', 'd/m/Y', 'Y-m-d', 'Y/m/d'] as $fmt) {
                 $d = DateTime::createFromFormat('!' . $fmt, $s);
                 $err = DateTime::getLastErrors();
                 if ($d && (! $err || ($err['warning_count'] === 0 && $err['error_count'] === 0))) {
@@ -1603,7 +1616,7 @@ class StudentImportExportService
         }
         $year = (int) substr($out, 0, 4);
 
-        return ($year >= 2000 && $year <= 2100) ? $out : null;
+        return ($year >= $minYear && $year <= 2100) ? $out : null;
     }
 
     /** @return float|false  angka >= 0 (kosong = 0), false bila bukan angka */
