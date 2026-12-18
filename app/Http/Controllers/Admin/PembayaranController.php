@@ -159,6 +159,9 @@ class PembayaranController extends Controller
                 $enrollment->bundle_names = collect([$enrollment->programPackage?->package_name, $partner->programPackage?->package_name])
                     ->filter()->implode(' + ');
                 $enrollment->bundle_label = '#' . $enrollment->id . ' + #' . $partner->id;
+                // Bisa dibayar gabungan hanya kalau kedua program di tahap yang sama dan nominalnya pasti (termin/pelunasan)
+                $enrollment->bundle_can_pay = $this->bundleNext($enrollment, $partner) !== null;
+                $enrollment->self_due       = ! $this->payments->isFullyPaid($enrollment);
                 // baris pasangan yang id-nya lebih kecil disembunyikan kalau satu halaman
                 $enrollment->bundle_hide = $enrollment->id < $partner->id && in_array($partner->id, $onPage, true);
             });

@@ -265,14 +265,24 @@
                                         </span>
                                     @endif
 
-                                    @if ($remaining > 0 && ! empty($enrollment->bundle_partner_id))
+                                    @if ($remaining > 0 && ! empty($enrollment->bundle_partner_id) && ! empty($enrollment->bundle_can_pay))
                                         <a class="icon-btn convert" title="Bayar gabungan (2 program)"
                                            href="{{ route('admin.pembayaran.settle.bundle', $enrollment) }}">
                                             <i class="fa-solid fa-layer-group"></i>
                                         </a>
-                                    @endif
-
-                                    @if ($remaining > 0 && ! $isBundle)
+                                    @elseif ($remaining > 0 && $isBundle)
+                                        {{-- Belum bisa dibayar gabungan (mis. belum ada DP, umum pada data impor Excel): catat per program --}}
+                                        @if (! empty($enrollment->self_due))
+                                            <a class="icon-btn convert" title="Catat pembayaran: {{ $enrollment->programPackage?->package_name }}"
+                                               href="{{ route('admin.pembayaran.settle', $enrollment) }}">
+                                                <i class="fa-solid fa-money-bill-wave"></i>
+                                            </a>
+                                        @endif
+                                        <a class="icon-btn convert" title="Catat pembayaran program pasangan (#{{ $enrollment->bundle_partner_id }})"
+                                           href="{{ route('admin.pembayaran.settle', $enrollment->bundle_partner_id) }}">
+                                            <i class="fa-solid fa-money-bill-wave"></i>
+                                        </a>
+                                    @elseif ($remaining > 0)
                                         <a class="icon-btn convert" title="Catat pembayaran lanjutan"
                                            href="{{ route('admin.pembayaran.settle', $enrollment) }}">
                                             <i class="fa-solid fa-money-bill-wave"></i>
