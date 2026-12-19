@@ -227,7 +227,11 @@ class AdminNotificationService
                     $this->className($c) . " (sisa {$c->seatsLeft()} kursi). Calon Hot yang berminat: {$shown}.",
                     3,
                     $c->start_date ?? $c->created_at ?? now(),
-                    $this->filtered('kelas', ['search' => $this->className($c)])
+                    // ke Calon Siswa: lead Hot yang berminat di program kelas ini (yang perlu ditawari)
+                    $this->filtered('calon', [
+                        'lead_status' => 'Hot',
+                        'program_id'  => $c->programPackage?->program_id,
+                    ])
                 );
             })
             ->filter()
