@@ -182,7 +182,7 @@ class AdminNotificationService
                         . ($last ? $last->translatedFormat('d M Y') : 'belum pernah') . '.',
                     $c->lead_status === 'Hot' ? 3 : 2,
                     $reached['date'],
-                    $this->to('admin.calon-siswa.edit', $c->id, 'calon')
+                    $this->filtered('calon', ['search' => $c->name])
                 );
             })
             ->filter()
@@ -227,7 +227,7 @@ class AdminNotificationService
                     $this->className($c) . " (sisa {$c->seatsLeft()} kursi). Calon Hot yang berminat: {$shown}.",
                     3,
                     $c->start_date ?? $c->created_at ?? now(),
-                    $this->link('kelas')
+                    $this->filtered('kelas', ['search' => $this->className($c)])
                 );
             })
             ->filter()
@@ -273,7 +273,7 @@ class AdminNotificationService
                     "{$s->name} berulang tahun {$when} (menjadi {$age} tahun).",
                     $offset === 0 ? 2 : 1,
                     $target,
-                    $this->to('admin.siswa.detail', $s->id, 'siswa')
+                    $this->filtered('siswa', ['search' => $s->name])
                 );
             });
     }
@@ -325,7 +325,7 @@ class AdminNotificationService
                         . " (progress report terbit {$days} hari lalu).",
                     $days >= self::FOLLOW_UP_ESCALATE_DAYS ? 3 : 2,
                     $r->published_at,
-                    $this->to('admin.siswa', [], 'siswa')
+                    $this->filtered('siswa', ['search' => $r->student?->name])
                 );
             })
             ->filter()
@@ -370,7 +370,7 @@ class AdminNotificationService
                 "{$f->enrollment->student?->name} memilih lanjut. Segera tentukan kelas berikutnya.",
                 3,
                 $f->followed_up_at ?? $f->created_at ?? now(),
-                $this->to('admin.siswa.continue.program', $f->enrollment->student_id, 'siswa')
+                $this->filtered('siswa', ['search' => $f->enrollment->student?->name])
             ))
             ->values();
     }
@@ -397,7 +397,7 @@ class AdminNotificationService
                         . 'Tanyakan kelanjutan program. Status follow up: ' . ($x['follow_up']?->status ?? 'Belum') . '.',
                     3,
                     $end->copy()->addDay(),
-                    $this->to('admin.siswa.detail', $e->student_id, 'siswa')
+                    $this->filtered('siswa', ['search' => $e->student?->name])
                 );
             })
             ->values();
@@ -492,7 +492,7 @@ class AdminNotificationService
                         . 'Status follow up: ' . ($x['follow_up']?->status ?? 'Belum') . '.',
                     3,
                     $due,
-                    $this->to('admin.siswa.detail', $x['student']->id, 'siswa')
+                    $this->filtered('siswa', ['search' => $x['student']->name])
                 );
             })
             ->values();
@@ -623,7 +623,7 @@ class AdminNotificationService
                         . ' ' . $this->endsText($end) . '. Siapkan follow up lanjut program ke siswa.',
                     3,
                     $end,
-                    $this->to('admin.kelas.ubah-jadwal', $c->id, 'kelas')
+                    $this->filtered('kelas', ['search' => $this->className($c)])
                 );
             });
     }
@@ -651,7 +651,15 @@ class AdminNotificationService
                         ? ' sebagai guru pengganti' . ($i->awaiting_curriculum ? ' (cuti menunggu ACC Kurikulum)' : '') . '.'
                         : '.'),
                 $i->days_late >= 2 ? 3 : 2,
-                Carbon::parse($i->date->format('Y-m-d') . ' ' . $i->schedule->end_time)
+                Carbon::parse($i->date->format('Y-m-d') . ' ' . $i->schedule->end_time),
+                // tab "Belum Diisi", guru + kelas + tanggal sesi yang tepat (rentang default halaman hanya 14 hari terakhir)
+                $this->filtered('jurnal', [
+                    'tab'        => 'belum',
+                    'teacher_id' => $i->teacher->id,
+                    'class_id'   => $i->class->id,
+                    'from'       => $i->date->format('Y-m-d'),
+                    'to'         => $i->date->format('Y-m-d'),
+                ])
             ));
     }
 
@@ -708,7 +716,8 @@ class AdminNotificationService
                     "{$enrollment->student?->name}: sisa tagihan Rp " . number_format($p->remaining_bill, 0, ',', '.')
                         . ', ' . $this->dueText($due) . '.',
                     today()->gte($due) ? 3 : 2,
-                    $due
+                    $due,
+                    $this->filtered('pembayaran', ['search' => $enrollment->student?->name])
                 );
             });
     }
@@ -732,7 +741,8 @@ class AdminNotificationService
             "{$i->student?->name} — " . $this->className($i->class) . ". {$i->kind_label}; "
                 . "status: {$i->state}; " . $this->dueText($i->due) . '.',
             $i->overdue ? 3 : 2,
-            $i->due
+            $i->due,
+            $this->filtered('progress', ['tab' => 'belum', 'search' => $i->student?->name])
         ));
     }
 
@@ -745,7 +755,7 @@ class AdminNotificationService
     {
         return Submission::query()
             ->with('teacher')
-            ->where('status', 'Verifikasi Admin')
+            ->where('status', 'Review Admin')
             ->get()
             ->map(function ($s) {
                 $since = $s->curriculum_approved_at ?? $s->created_at ?? now();
@@ -756,7 +766,9 @@ class AdminNotificationService
                     'Pengajuan perlu diverifikasi',
                     ($s->teacher?->name ?? 'Guru') . " — {$s->type}: {$s->item_name} ({$s->formatted_amount}).",
                     $days >= self::SUBMISSION_ESCALATE_DAYS ? 3 : 2,
-                    $since
+                    $since,
+                    // halaman pengajuan default-nya hanya bulan ini, jadi 'periode=all' supaya pengajuan lama tetap muncul
+                    $this->filtered('pengajuan', ['q' => $s->item_name, 'periode' => 'all'])
                 );
             });
     }
@@ -811,6 +823,18 @@ class AdminNotificationService
         $name = self::ROUTES[$section] ?? null;
 
         return $name && Route::has($name) ? route($name) : '#';
+    }
+
+    /**
+     * Halaman daftar section dengan filter terisi lewat query string.
+     * Parameter kosong dibuang; kalau route tidak ada, jatuh ke '#'.
+     */
+    protected function filtered(string $section, array $params): string
+    {
+        $name   = self::ROUTES[$section] ?? null;
+        $params = array_filter($params, fn ($v) => filled($v));
+
+        return $name && Route::has($name) ? route($name, $params) : '#';
     }
 
     protected function milestoneDate(Carbon $anchor, array $m): Carbon
