@@ -54,7 +54,7 @@ class Student extends Model
     {
         return $this->hasOne(ClassEnrollment::class)
             ->where('status', '!=', 'Cancelled')
-            ->latestOfMany(['enrollment_date' => 'max', 'id' => 'max']);
+            ->latestOfMany(['enrollment_date', 'id']);
     }
 
     /** Semua program yang sedang diikuti (siswa bisa mengikuti lebih dari satu program bersamaan). */
