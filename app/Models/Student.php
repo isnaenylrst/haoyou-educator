@@ -46,6 +46,17 @@ class Student extends Model
             ->latestOfMany('enrollment_date');
     }
 
+    /**
+     * Enrollment terbaru apa pun statusnya (selain Cancelled). Dipakai untuk menampilkan
+     * program terakhir siswa yang sudah tidak punya program aktif (selesai / expired).
+     */
+    public function lastEnrollment()
+    {
+        return $this->hasOne(ClassEnrollment::class)
+            ->where('status', '!=', 'Cancelled')
+            ->latestOfMany(['enrollment_date' => 'max', 'id' => 'max']);
+    }
+
     /** Semua program yang sedang diikuti (siswa bisa mengikuti lebih dari satu program bersamaan). */
     public function activeEnrollments()
     {
