@@ -144,6 +144,13 @@
                 <option value="Hot" {{ request('lead_status') == 'Hot' ? 'selected' : '' }}>Hot</option>
             </select>
 
+            <select name="source" class="select-chip" onchange="this.form.submit()">
+                <option value="">Sumber Lead</option>
+                @foreach ($leadSources as $src)
+                    <option value="{{ $src }}" {{ request('source') === $src ? 'selected' : '' }}>{{ $src }}</option>
+                @endforeach
+            </select>
+
             <select name="trial_status" class="select-chip" onchange="this.form.submit()">
                 <option value="">Status Trial</option>
                 <option value="Pending" {{ request('trial_status') == 'Pending' ? 'selected' : '' }}>Pending</option>
@@ -561,13 +568,12 @@
                         <div class="form-grid">
                             <div class="form-field">
                                 <label>Sumber Lead</label>
-                                <select name="source">
+                                <select name="source" class="source-select">
                                     <option value="">Pilih Sumber</option>
-                                    <option>Instagram</option>
-                                    <option>TikTok</option>
-                                    <option>Website</option>
-                                    <option>Referral</option>
-                                    <option>Walk-in</option>
+                                    @foreach ($leadSources as $src)
+                                        <option value="{{ $src }}">{{ $src }}</option>
+                                    @endforeach
+                                    <option value="__new__">+ Tambah sumber baru…</option>
                                 </select>
                             </div>
                         </div>
@@ -737,13 +743,12 @@
                         <div class="form-grid">
                             <div class="form-field">
                                 <label>Sumber Lead</label>
-                                <select name="source" id="edit_source">
+                                <select name="source" id="edit_source" class="source-select">
                                     <option value="">Pilih Sumber</option>
-                                    <option>Instagram</option>
-                                    <option>TikTok</option>
-                                    <option>Website</option>
-                                    <option>Referral</option>
-                                    <option>Walk-in</option>
+                                    @foreach ($leadSources as $src)
+                                        <option value="{{ $src }}">{{ $src }}</option>
+                                    @endforeach
+                                    <option value="__new__">+ Tambah sumber baru…</option>
                                 </select>
                             </div>
                             <div class="form-field">
@@ -977,6 +982,35 @@
        MODAL: EDIT CALON SISWA
        (menggantikan modal Detail — field sekarang bisa disunting)
     ============================================================ */
+    // Tambah sumber lead baru secara manual dari dropdown "Sumber Lead".
+    // Nilainya tersimpan saat form calon siswa disimpan, lalu otomatis muncul di dropdown & filter.
+    document.addEventListener('focusin', function (e) {
+        const select = e.target.closest('select.source-select');
+        if (select && select.value !== '__new__') select.dataset.prev = select.value;
+    });
+
+    document.addEventListener('change', function (e) {
+        const select = e.target.closest('select.source-select');
+        if (!select || select.value !== '__new__') return;
+
+        const name = (prompt('Nama sumber lead baru:') || '').trim().slice(0, 100);
+
+        if (!name) {
+            select.value = select.dataset.prev ?? '';
+            return;
+        }
+
+        document.querySelectorAll('select.source-select').forEach(function (sel) {
+            const exists = [...sel.options].find(o => o.value.toLowerCase() === name.toLowerCase());
+            if (!exists) {
+                sel.insertBefore(new Option(name, name), sel.querySelector('option[value="__new__"]'));
+            }
+        });
+
+        const match = [...select.options].find(o => o.value.toLowerCase() === name.toLowerCase());
+        select.value = match.value;
+    });
+
     function setSelectValue(id, value) {
         const el = document.getElementById(id);
         el.value = value ?? '';

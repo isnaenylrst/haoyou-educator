@@ -71,6 +71,11 @@ class CalonSiswaController extends Controller
                 $q->where('lead_status', $request->lead_status);
             }
 
+            // Filter Sumber Lead
+            if ($request->filled('source')) {
+                $q->where('source', $request->source);
+            }
+
             // Filter Status Trial
             if ($request->filled('trial_status')) {
                 $q->where('trial_status', $request->trial_status);
@@ -159,6 +164,19 @@ class CalonSiswaController extends Controller
             ->orderBy('package_name')
             ->get(['id', 'package_name']);
 
+        // Daftar sumber lead (bisa ditambah manual dari form)
+        // Sumber bawaan + semua sumber yang sudah pernah tersimpan di calon siswa
+        $leadSources = collect(['Instagram', 'TikTok', 'Website', 'Referral', 'Walk-in'])
+            ->merge(
+                CandidateStudent::whereNotNull('source')
+                    ->where('source', '!=', '')
+                    ->distinct()
+                    ->pluck('source')
+            )
+            ->map(fn ($n) => trim($n))
+            ->unique(fn ($n) => mb_strtolower($n))
+            ->values();
+
         // Template pesan WhatsApp untuk follow up calon siswa (diatur di halaman Template Follow Up)
         $waTemplates = FollowUpTemplate::where('target', 'calon_siswa')
             ->orderBy('id')
@@ -178,7 +196,8 @@ class CalonSiswaController extends Controller
             'konsulToday',
             'conversionRate',
             'programs',
-            'privatePackages'
+            'privatePackages',
+            'leadSources'
         ));
     }
 
