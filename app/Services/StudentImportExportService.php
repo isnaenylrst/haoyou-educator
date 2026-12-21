@@ -11,6 +11,7 @@ use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
@@ -54,6 +55,7 @@ class StudentImportExportService
     private const SHEET_HELP       = 'Petunjuk';
     private const MAX_ROWS         = 2000;
     private const MAX_ERRORS_SHOWN = 100;
+    private const BATCH_USERS      = 25;    // jumlah siswa per transaksi saat menyimpan
     /** Password awal siswa baru bila kolom password kosong dan IMPORT_DEFAULT_PASSWORD tidak diatur. GANTI sesuai kebutuhan. */
     private const DEFAULT_PASSWORD = 'Haoyou123';
 
@@ -248,6 +250,14 @@ class StudentImportExportService
         try {
             $reader = IOFactory::createReader('Xlsx');
             $reader->setReadDataOnly(true);
+
+            // Lewati kolom cek_baris (ribuan rumus panjang) supaya baca file jauh lebih cepat & hemat memori.
+            // Kolom itu memang tidak dipakai saat impor.
+            $checkCol = $this->findCheckColumn($path);
+            if ($checkCol !== null) {
+                $reader->setReadFilter($this->skipColumnFilter($checkCol));
+            }
+
             $book  = $reader->load($path);
             $sheet = $book->getSheetByName(self::SHEET_DATA);
 
@@ -749,18 +759,24 @@ class StudentImportExportService
 
             /* ---- baris lolos ---- */
             $createdUsers[$uname] = true;
+            $cnt = ['ns' => 0, 'us' => 0, 'ne' => 0, 'ue' => 0]; // dipakai bila penyimpanan baris ini gagal
             if ($isNewStudent) {
                 $report['new_students']++;
+                $cnt['ns'] = 1;
             } elseif ($studentTouched || $passwordChange) {
                 $report['updated_students']++;
+                $cnt['us'] = 1;
             }
             if (! $existingEnroll) {
                 $report['new_enrollments']++;
+                $cnt['ne'] = 1;
             } elseif ($enrollChanges) {
                 $report['updated_enrollments']++;
+                $cnt['ue'] = 1;
             }
 
             $valid[] = [
+                'line' => $line, 'cnt' => $cnt,
                 'uname' => $uname, 'd' => $d, 'dates' => $dates, 'type' => $type, 'pkg' => $pkgId,
                 'program_id' => $programId, 'level_id' => $levelId, 'gender' => $gender,
                 'st_enroll' => $stEnroll,
@@ -819,21 +835,145 @@ class StudentImportExportService
             }
         }
 
+        // Peringatan (program gabungan) tidak ditampilkan; laporan hanya memuat baris yang benar-benar gagal.
+        $report['warnings'] = [];
+
         /* ---------- 6. simpan ---------- */
         if ($commit && $valid) {
-            try {
-                DB::transaction(fn () => $this->persist($valid, $users, $studentOfUser));
-            } catch (\Throwable $e) {
-                Log::error('Impor siswa gagal disimpan', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
-                $report['fatal'] = 'Terjadi kesalahan saat menyimpan. Tidak ada data yang tersimpan; periksa log aplikasi.';
-                $report['new_enrollments'] = 0;
-                $report['new_students'] = 0;
-                $report['updated_enrollments'] = 0;
-                $report['updated_students'] = 0;
-            }
+            $this->saveInBatches($valid, $users, $studentOfUser, $report);
         }
 
         return $report;
+    }
+
+    /**
+     * Simpan per kelompok kecil (satu transaksi per kelompok), bukan satu transaksi raksasa.
+     * - Kelompok yang sudah tersimpan TIDAK dibatalkan bila kelompok berikutnya gagal / proses terhenti.
+     * - Bila satu kelompok gagal, dicoba ulang per siswa supaya hanya siswa bermasalah yang ditolak.
+     * - Semua baris satu username selalu masuk kelompok yang sama (persist() butuh itu).
+     * - Aman diunggah ulang: baris yang sudah masuk dihitung "tidak berubah".
+     */
+    private function saveInBatches(array $valid, array $users, array $studentOfUser, array &$report): void
+    {
+        $byUser = [];
+        foreach ($valid as $v) {
+            $byUser[$v['uname']][] = $v;
+        }
+
+        $saved = 0;
+        foreach (array_chunk($byUser, self::BATCH_USERS, true) as $group) {
+            @set_time_limit(120); // reset penghitung waktu PHP untuk tiap kelompok
+
+            $batch = [];
+            foreach ($group as $rows) {
+                foreach ($rows as $r) {
+                    $batch[] = $r;
+                }
+            }
+
+            try {
+                DB::transaction(fn () => $this->persist($batch, $users, $studentOfUser));
+                $saved += count($batch);
+                continue;
+            } catch (\Throwable $e) {
+                Log::warning('Impor siswa: kelompok gagal, dicoba per siswa', ['error' => $e->getMessage()]);
+            }
+
+            foreach ($group as $uname => $rows) {
+                try {
+                    DB::transaction(fn () => $this->persist($rows, $users, $studentOfUser));
+                    $saved += count($rows);
+                } catch (\Throwable $e) {
+                    Log::error('Impor siswa: siswa gagal disimpan', [
+                        'username' => $uname,
+                        'error'    => $e->getMessage(),
+                        'location' => $e->getFile() . ':' . $e->getLine(),
+                    ]);
+                    foreach ($rows as $r) {
+                        $report['new_students']        -= $r['cnt']['ns'];
+                        $report['updated_students']    -= $r['cnt']['us'];
+                        $report['new_enrollments']     -= $r['cnt']['ne'];
+                        $report['updated_enrollments'] -= $r['cnt']['ue'];
+                        $report['error_count']++;
+                        if (count($report['errors']) < self::MAX_ERRORS_SHOWN) {
+                            $report['errors'][] = [
+                                'row'      => $r['line'],
+                                'username' => $uname,
+                                'message'  => 'Gagal disimpan ke database: ' . mb_substr($e->getMessage(), 0, 160),
+                            ];
+                        }
+                    }
+                }
+            }
+        }
+
+        if ($saved === 0) {
+            $report['fatal'] = 'Tidak ada data yang berhasil disimpan; periksa log aplikasi.';
+        }
+    }
+
+    /** Cari huruf kolom "cek_baris" di header (baris 1) tanpa memuat seluruh file. Null bila tidak ada. */
+    private function findCheckColumn(string $path): ?string
+    {
+        $book = null;
+        try {
+            $reader = IOFactory::createReader('Xlsx');
+            $reader->setReadDataOnly(true);
+            $reader->setReadFilter(new class implements IReadFilter {
+                public function readCell($columnAddress, $row, $worksheetName = ''): bool
+                {
+                    return (int) $row === 1;
+                }
+            });
+            $book  = $reader->load($path);
+            $sheet = $book->getSheetByName(self::SHEET_DATA);
+            if (! $sheet) {
+                return null;
+            }
+
+            $highest = Coordinate::columnIndexFromString($sheet->getHighestDataColumn(1));
+            for ($i = 1; $i <= min($highest, 60); $i++) {
+                $letter = Coordinate::stringFromColumnIndex($i);
+                $val    = $sheet->getCell($letter . '1')->getValue();
+                if (is_string($val) && mb_strtolower(trim($val)) === 'cek_baris') {
+                    return $letter;
+                }
+            }
+
+            return null;
+        } catch (\Throwable $e) {
+            return null; // gagal mendeteksi -> baca penuh seperti biasa
+        } finally {
+            if ($book instanceof Spreadsheet) {
+                $book->disconnectWorksheets();
+            }
+        }
+    }
+
+    /** Filter baca: semua sel dibaca kecuali kolom $skipLetter pada baris data (baris 2 ke bawah). */
+    private function skipColumnFilter(string $skipLetter): IReadFilter
+    {
+        return new class($skipLetter) implements IReadFilter {
+            private string $skip;
+
+            public function __construct(string $skip)
+            {
+                $this->skip = $skip;
+            }
+
+            public function readCell($columnAddress, $row, $worksheetName = ''): bool
+            {
+                return (int) $row === 1 || $columnAddress !== $this->skip;
+            }
+        };
+    }
+
+    /** Hash password dengan cache per request: password yang sama (mis. password awal) cukup di-hash sekali. */
+    private array $hashCache = [];
+
+    private function hashPassword(string $plain): string
+    {
+        return $this->hashCache[$plain] ??= Hash::make($plain);
     }
 
     /**
@@ -862,7 +1002,7 @@ class StudentImportExportService
                             'level_id'   => self::STUDENT_LEVEL_ID,
                             'username'   => $u,
                             'name'       => $d['nama'],
-                            'password'   => Hash::make($v['password']),
+                            'password'   => $this->hashPassword((string) $v['password']),
                             'status'     => 'Active',
                             'created_at' => $now,
                             'updated_at' => $now,
@@ -902,7 +1042,7 @@ class StudentImportExportService
                 if ($userId && ($v['user_changes'] || $changePassword)) {
                     $upd = $v['user_changes'];
                     if ($changePassword) {
-                        $upd['password'] = Hash::make($v['password']);
+                        $upd['password'] = $this->hashPassword((string) $v['password']);
                     }
                     DB::table('users')->where('id', $userId)->update($upd + ['updated_at' => $now]);
                 }

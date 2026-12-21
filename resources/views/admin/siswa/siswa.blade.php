@@ -101,14 +101,6 @@
                     <li>Error: <b>{{ $r['error_count'] }}</b>{{ $r['error_count'] > 0 ? ' (baris ini tidak diimpor, perbaiki lalu unggah ulang file yang sama)' : '' }}</li>
                 </ul>
 
-                @if (! empty($r['warnings']))
-                    <div class="import-errors">
-                        @foreach ($r['warnings'] as $w)
-                            <div><b style="color:#b45309">Peringatan:</b> {{ $w }}</div>
-                        @endforeach
-                    </div>
-                @endif
-
                 @if (! empty($r['errors']))
                     <div class="import-errors">
                         @foreach ($r['errors'] as $err)
@@ -354,7 +346,23 @@
                                     @endif
                                 </div>
                             @empty
-                                -
+                                @php
+                                    // Tidak ada program aktif: tampilkan program terakhir (abu-abu) sebagai riwayat
+                                    $last = $student->lastEnrollment;
+                                    $lastPriv = (bool) ($last?->private_package_id);
+                                    $lastPkg  = $lastPriv ? $last?->privatePackage : ($last?->class?->programPackage ?? $last?->programPackage);
+                                    $lastName = $lastPriv ? 'Private' : ($lastPkg?->program?->program_name ?? null);
+                                    $lastLabel = $lastPriv
+                                        ? 'Private'
+                                        : ($lastPkg?->category?->category_name ?? $lastName);
+                                @endphp
+                                @if ($lastLabel)
+                                    <span class="badge" style="background:#f3f4f6;color:#6b7280;border:1px solid #e5e7eb;"
+                                          title="Program terakhir (sudah tidak aktif)">{{ $lastLabel }}</span>
+                                    <div class="cand-sub" style="margin-top:2px;">selesai</div>
+                                @else
+                                    -
+                                @endif
                             @endforelse
                         </td>
 
@@ -415,7 +423,23 @@
                                     <span class="badge {{ $statusClass }}"><span class="badge-dot"></span>{{ $statusLabel }}</span>
                                 </div>
                             @empty
-                                <span class="cand-sub">-</span>
+                                @php
+                                    // Tidak ada program aktif: status mengikuti status siswa, lalu program terakhirnya
+                                    $lastEnr = $student->lastEnrollment;
+                                    $lastEnd = $lastEnr?->class?->end_date ? \Illuminate\Support\Carbon::parse($lastEnr->class->end_date) : null;
+                                    $idle = match (true) {
+                                        $student->status === 'Graduated' => ['Lulus', 'badge-cold'],
+                                        $student->status === 'Inactive'  => ['Cuti', 'badge-hot'],
+                                        ! $lastEnr                       => null,
+                                        $lastEnd && $lastEnd->lt(today()->subDays(30)) => ['Lulus', 'badge-cold'],
+                                        default                          => ['Cuti', 'badge-hot'],
+                                    };
+                                @endphp
+                                @if ($idle)
+                                    <span class="badge {{ $idle[1] }}"><span class="badge-dot"></span>{{ $idle[0] }}</span>
+                                @else
+                                    <span class="cand-sub">-</span>
+                                @endif
                             @endforelse
                         </td>
 

@@ -76,6 +76,12 @@ class SiswaController extends Controller
                 'activeEnrollments.programPackage.program',
                 'activeEnrollments.programPackage.category',
                 'activeEnrollments.privatePackage',
+                // Program terakhir untuk siswa tanpa program aktif (selesai / expired)
+                'lastEnrollment.class.programPackage.program',
+                'lastEnrollment.class.programPackage.category',
+                'lastEnrollment.programPackage.program',
+                'lastEnrollment.programPackage.category',
+                'lastEnrollment.privatePackage',
             ]);
 
         if ($request->filled('search')) {
@@ -2851,6 +2857,11 @@ class SiswaController extends Controller
         ]);
 
         $commit = $request->input('mode') === 'import';
+
+        // Impor file besar bisa memakan waktu & memori lebih dari batas bawaan PHP
+        @set_time_limit(300);
+        ignore_user_abort(true); // lanjutkan menyimpan walau browser / proxy sudah timeout
+        @ini_set('memory_limit', '512M');
 
         try {
             $report = $svc->process($request->file('file')->getPathname(), $commit);
