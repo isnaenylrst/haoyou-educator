@@ -100,7 +100,7 @@
                     $polaMax   = $polaNo ? ($gs['max_per_pola'][$polaNo] ?? 0) : 0;
                 @endphp
                 <tr data-no="{{ $q['no'] }}">
-                    <td class="tr-no">{{ $q['no'] }}</td>
+                  <td class="tr-no">{{ $loop->iteration }}</td>
                     <td class="tr-soal">
                         {{ $q['soal'] }}
                         @if($polaName)
