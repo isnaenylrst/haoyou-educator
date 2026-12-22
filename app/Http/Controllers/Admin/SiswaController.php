@@ -158,12 +158,8 @@ class SiswaController extends Controller
             ->mapWithKeys(fn ($s) => [$s->id => $s->enrollments->sortByDesc('id')->first()?->id])
             ->filter();
 
-        // Tanpa program aktif (cuti/lulus): follow up menempel di enrollment terakhir
-        $followUpEnrollmentIds = $students->getCollection()
-            ->flatMap(fn ($s) => $s->activeEnrollments->isNotEmpty()
-                ? $s->activeEnrollments->pluck('id')
-                : collect([$s->lastEnrollment?->id]))
-            ->filter();
+        // Satu follow up per siswa: ambil dari semua program miliknya
+        $followUpEnrollmentIds = $students->getCollection()->flatMap(fn ($s) => $s->enrollments->pluck('id'));
 
         $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $followUpEnrollmentIds)
             ->orderByDesc('id')
@@ -428,6 +424,11 @@ class SiswaController extends Controller
             : $siswa;
 
         $target->forceFill(['admin_note' => $note !== '' ? $note : null])->save();
+
+        // Catatan sekarang satu per siswa: kosongkan catatan lama per program (sudah tergabung di form)
+        if (! $request->query('enrollment')) {
+            $siswa->enrollments()->whereNotNull('admin_note')->update(['admin_note' => null]);
+        }
 
         return back()->with('success', "Catatan {$siswa->name} berhasil disimpan.");
     }
