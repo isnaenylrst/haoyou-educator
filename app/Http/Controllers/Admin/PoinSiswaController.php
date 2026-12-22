@@ -59,6 +59,9 @@ class PoinSiswaController extends Controller
     /** Impor Excel/CSV. Semua baris divalidasi dulu; kalau ada satu saja yang salah, tidak ada yang disimpan. */
     public function import(Request $request, PointService $points)
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
         $request->validate([
             'file' => ['required', 'file', 'mimes:xlsx,xls,csv', 'max:2048'],
         ], ['file.required' => 'Pilih file Excel terlebih dahulu.']);

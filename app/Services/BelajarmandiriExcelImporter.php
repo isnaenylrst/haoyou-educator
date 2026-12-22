@@ -41,6 +41,9 @@ class BelajarmandiriExcelImporter
 
     public function import(Material $material, string $absolutePath): array
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
         if (! $material->level_id) {
             throw new \RuntimeException('Pilih Level (mis. HSK 1) dulu, karena Excel Belajar Mandiri harus masuk ke satu level.');
         }
