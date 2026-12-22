@@ -61,10 +61,9 @@ class ProgressReportTemplate extends Model
             return null;
         }
 
+        // Kelas PRIVATE tidak memakai template Kurikulum: semua diisi guru.
         if ($class->private_package_id) {
-            $byPackage = static::with('meetings')->where('private_package_id', $class->private_package_id)->first();
-
-            return ($byPackage && $byPackage->meetings->isNotEmpty()) ? $byPackage : null;
+            return null;
         }
 
         $levelId = $class->level_id;
@@ -89,6 +88,19 @@ class ProgressReportTemplate extends Model
             ->first();
 
         return ($byCategory && $byCategory->meetings->isNotEmpty()) ? $byCategory : null;
+    }
+
+    public static function isPrivateClass(int $classId): bool
+    {
+        return DB::table('classes')->where('id', $classId)->whereNotNull('private_package_id')->exists();
+    }
+
+    /** true = guru harus menunggu template Kurikulum. Kelas private tidak pernah menunggu. */
+    public static function isMissingFor(int $classId): bool
+    {
+        return config('progress_report.require_template')
+            && ! static::isPrivateClass($classId)
+            && ! static::forClass($classId);
     }
 
     /** Nama program/level/paket kelas (untuk pesan ke guru). */
