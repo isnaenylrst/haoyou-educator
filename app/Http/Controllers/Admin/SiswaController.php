@@ -158,7 +158,14 @@ class SiswaController extends Controller
             ->mapWithKeys(fn ($s) => [$s->id => $s->enrollments->sortByDesc('id')->first()?->id])
             ->filter();
 
-        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $students->getCollection()->flatMap(fn ($s) => $s->activeEnrollments->pluck('id')))
+        // Tanpa program aktif (cuti/lulus): follow up menempel di enrollment terakhir
+        $followUpEnrollmentIds = $students->getCollection()
+            ->flatMap(fn ($s) => $s->activeEnrollments->isNotEmpty()
+                ? $s->activeEnrollments->pluck('id')
+                : collect([$s->lastEnrollment?->id]))
+            ->filter();
+
+        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $followUpEnrollmentIds)
             ->orderByDesc('id')
             ->get()
             ->groupBy('enrollment_id')
