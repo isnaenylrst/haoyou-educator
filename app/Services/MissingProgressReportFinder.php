@@ -28,6 +28,7 @@ class MissingProgressReportFinder
 
         $enrollments = ClassEnrollment::query()
             ->with(['student:id,name', 'class.teacher', 'class.level', 'class.programPackage.program'])
+            ->whereNotNull('class_id')
             ->whereIn('status', ['Active', 'Completed'])
             ->whereHas('class', fn ($q) => $q
                 ->whereNotNull('teacher_id')

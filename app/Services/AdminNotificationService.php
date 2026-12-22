@@ -512,8 +512,67 @@ class AdminNotificationService
     {
         $expiry = app(EnrollmentExpiryService::class);
 
+        // Saring kandidat siswa di SQL terlebih dahulu agar tidak memuat ribuan enrollment historis ke Eloquent.
+        // Hanya siswa dengan akhir kelas / sesi private terbaru (dalam 2-3 bulan terakhir) yang mungkin
+        // memiliki expired_start jatuh dalam jendela H-7 s/d hari ini.
+        $todayStr    = today()->toDateString();
+        $maxEndStr   = today()->addDays(self::LEAVE_END_REMIND_DAYS)->toDateString();
+        $minRegStr   = today()->subMonthsNoOverflow(2)->subDays(2)->toDateString();
+        $minPrivStr  = today()->subMonthsNoOverflow(3)->toDateString();
+
+        $recentPrivateClassIds = \Illuminate\Support\Facades\DB::table('class_sessions')
+            ->where('kind', 'Regular')
+            ->where('session_date', '>=', $minPrivStr)
+            ->distinct()
+            ->pluck('class_id');
+
+        $candidateStudentIds = \Illuminate\Support\Facades\DB::table('class_enrollments as e')
+            ->leftJoin('classes as c', 'c.id', '=', 'e.class_id')
+            ->whereNull('e.deleted_at')
+            ->where('e.status', '!=', 'Cancelled')
+            ->where(function ($q) use ($minRegStr, $maxEndStr, $recentPrivateClassIds) {
+                $q->whereBetween('e.last_class_date', [$minRegStr, $maxEndStr])
+                    ->orWhereBetween('c.end_date', [$minRegStr, $maxEndStr]);
+                if ($recentPrivateClassIds->isNotEmpty()) {
+                    $q->orWhere(function ($pq) use ($recentPrivateClassIds) {
+                        $pq->whereNotNull('e.private_package_id')
+                            ->whereIn('e.class_id', $recentPrivateClassIds);
+                    });
+                }
+            })
+            ->whereNotExists(function ($sub) use ($todayStr) {
+                $sub->selectRaw('1')
+                    ->from('class_enrollments as ae')
+                    ->leftJoin('classes as ac', 'ac.id', '=', 'ae.class_id')
+                    ->whereColumn('ae.student_id', 'e.student_id')
+                    ->whereNull('ae.deleted_at')
+                    ->where(function ($w) use ($todayStr) {
+                        $w->where('ae.status', 'Waiting Class')
+                            ->orWhere(function ($aw) use ($todayStr) {
+                                $aw->where('ae.status', 'Active')
+                                    ->where(function ($cw) use ($todayStr) {
+                                        $cw->whereNull('ae.class_id')
+                                            ->orWhere(function ($rw) use ($todayStr) {
+                                                $rw->whereIn('ac.status', ['Open', 'Running'])
+                                                    ->where(function ($dw) use ($todayStr) {
+                                                        $dw->whereNull('ac.end_date')
+                                                            ->orWhere('ac.end_date', '>=', $todayStr);
+                                                    });
+                                            });
+                                    });
+                            });
+                    });
+            })
+            ->distinct()
+            ->pluck('e.student_id');
+
+        if ($candidateStudentIds->isEmpty()) {
+            return collect();
+        }
+
         $byStudent = ClassEnrollment::query()
             ->with(['student', 'class'])
+            ->whereIn('student_id', $candidateStudentIds)
             ->where('status', '!=', 'Cancelled')
             ->whereHas('student')
             ->get()
