@@ -63,7 +63,7 @@ class SuratController extends Controller
     {
         $this->guard();
 
-        $letterTypes  = LetterType::where('is_active', true)->get();
+        $letterTypes  = LetterType::options();
         $allowedCodes = Document::letterTypeCodes();
 
         $request->validate([

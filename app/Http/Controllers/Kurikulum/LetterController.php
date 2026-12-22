@@ -55,7 +55,7 @@ class LetterController extends Controller
 
     public function index(Request $request)
     {
-        $letterTypes  = LetterType::where('is_active', true)->get();
+        $letterTypes  = LetterType::options();
         $allowedCodes = Document::letterTypeCodes();
 
         $request->validate([
@@ -136,11 +136,10 @@ class LetterController extends Controller
 
         $userIds = $teachers->pluck('user_id')->unique()->values();
         $path    = $request->file('file')->store('documents', 'public');
-        $createdDoc = null;
 
         try {
-            DB::transaction(function () use ($data, $path, $userIds, &$createdDoc) {
-                $createdDoc = Document::create([
+            $createdDoc = DB::transaction(function () use ($data, $path, $userIds) {
+                $doc = Document::create([
                     // satu penerima: user_id diisi (kompatibel data lama); banyak: null
                     'user_id'              => $data['penerima'] === 'GURU_TERTENTU' && $userIds->count() === 1 ? $userIds->first() : null,
                     'document_template_id' => null,
@@ -153,12 +152,14 @@ class LetterController extends Controller
                     'uploaded_at'          => now(),
                 ]);
 
-                $createdDoc->recipients()->attach($userIds->all());
+                $doc->recipients()->attach($userIds->all());
+
+                return $doc;
             });
 
             // Kirim Notifikasi via AppNotification ke setiap guru penerima (Poin 8)
             $isSp = in_array($data['jenis_surat'], ['SP1', 'SP2', 'SP3'], true);
-            $typeName = LetterType::where('code', $data['jenis_surat'])->value('name') ?? $data['jenis_surat'];
+            $typeName = LetterType::options()->firstWhere('code', $data['jenis_surat'])?->name ?? $data['jenis_surat'];
             $notifTitle = $isSp
                 ? "Peringatan: Anda Menerima {$typeName}"
                 : "Surat Baru dari Kurikulum";
