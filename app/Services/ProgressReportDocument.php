@@ -315,10 +315,10 @@ class ProgressReportDocument
         })->filter(fn ($a) => $a['assessment'] !== '' || $a['score'] !== '')->values()->all();
 
         $rows = collect($data['materials'] ?? [])
-            ->filter(fn ($m) => trim((string) ($m['material'] ?? '')) !== '')
+            ->filter(fn ($m) => filled($m['material'] ?? null) || filled($m['level'] ?? null) || filled($m['description'] ?? null))
             ->map(fn ($m) => [
                 'meeting'     => trim((string) ($m['meeting'] ?? '')),
-                'material'    => \App\Support\RichText::clean((string) $m['material']),
+                'material'    => \App\Support\RichText::clean((string) ($m['material'] ?? '')),
                 'level'       => (string) ($m['level'] ?? ''),
                 'description' => \App\Support\RichText::clean((string) ($m['description'] ?? '')),
             ])->values()->all();
