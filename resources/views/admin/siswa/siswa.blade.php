@@ -447,7 +447,22 @@
 
                         {{-- Follow Up (per program) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @forelse ($lines as $line)
+                            @php
+                                // Tanpa program aktif (cuti/lulus): tetap bisa follow up lewat program terakhir
+                                $fuLines = $lines;
+
+                                if ($fuLines->isEmpty() && ($last = $student->lastEnrollment)) {
+                                    $lastPkg = $last->class?->programPackage ?? $last->programPackage;
+
+                                    $fuLines = collect([[
+                                        'enrollment' => $last,
+                                        'category'   => $last->private_package_id
+                                            ? 'Private'
+                                            : ($lastPkg?->category?->category_name ?? $lastPkg?->program?->program_name ?? 'Program terakhir'),
+                                    ]]);
+                                }
+                            @endphp
+                            @forelse ($fuLines as $line)
                                 @php
                                     $e  = $line['enrollment'];
                                     $fu = $followUps[$e->id] ?? null;
