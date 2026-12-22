@@ -445,37 +445,34 @@
 
                         <td style="text-align: center; vertical-align: middle;">{{ $student->points }}</td>
 
-                        {{-- Follow Up (per program) --}}
+                        {{-- Follow Up (satu per siswa) --}}
                         <td style="text-align: center; vertical-align: middle;">
-                            @php
-                                // Tanpa program aktif (cuti/lulus): tetap bisa follow up lewat program terakhir
-                                $fuLines = $lines;
-
-                                if ($fuLines->isEmpty() && ($last = $student->lastEnrollment)) {
-                                    $lastPkg = $last->class?->programPackage ?? $last->programPackage;
-
-                                    $fuLines = collect([[
-                                        'enrollment' => $last,
-                                        'category'   => $last->private_package_id
-                                            ? 'Private'
-                                            : ($lastPkg?->category?->category_name ?? $lastPkg?->program?->program_name ?? 'Program terakhir'),
-                                    ]]);
-                                }
-                            @endphp
-                            @forelse ($fuLines as $line)
+                            @if ($student->enrollments->isNotEmpty())
                                 @php
-                                    $e  = $line['enrollment'];
-                                    $fu = $followUps[$e->id] ?? null;
+                                    // Follow up terbaru dari program mana pun milik siswa
+                                    $fu = $student->enrollments->map(fn ($e) => $followUps[$e->id] ?? null)->filter()->sortByDesc('id')->first();
+
+                                    // Untuk template WhatsApp: kelas yang aktif, atau program terakhir kalau cuti/lulus
+                                    $fuSources = $student->activeEnrollments->isNotEmpty()
+                                        ? $student->activeEnrollments
+                                        : collect([$student->lastEnrollment])->filter();
+
+                                    $fuProgram = $fuSources->map(fn ($e) => $e->class?->class_name
+                                            ?? $e->programPackage?->program?->program_name
+                                            ?? $e->privatePackage?->package_name)
+                                        ->filter()->unique()->implode(' dan ');
+
+                                    $fuEnd = $fuSources->map(fn ($e) => $e->class?->end_date)->filter()->max();
                                 @endphp
-                                <div class="fu-cell" style="{{ $lineStyle }}flex-direction:column;gap:0;cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
-                                     data-url="{{ route('admin.siswa.followup', [$student, 'enrollment' => $e->id]) }}"
+                                <div class="fu-cell" style="{{ $lineStyle }}flex-direction:column;gap:0;cursor:pointer;"
+                                     data-url="{{ route('admin.siswa.followup', $student) }}"
                                      data-name="{{ $student->name }}"
                                      data-status="{{ $fu?->status }}"
-                                     data-program="{{ $e->class?->class_name ?? $line['category'] }}"
-                                     data-end-date="{{ $e->class?->end_date ? \Illuminate\Support\Carbon::parse($e->class->end_date)->translatedFormat('d M Y') : '' }}"
+                                     data-program="{{ $fuProgram }}"
+                                     data-end-date="{{ $fuEnd ? \Illuminate\Support\Carbon::parse($fuEnd)->translatedFormat('d M Y') : '' }}"
                                      data-phone="{{ $student->user?->phone ?? $student->candidateStudent?->phone }}"
                                      data-parent-phone="{{ $student->candidateStudent?->parent_phone }}"
-                                     onclick="openFollowUpModal(this)" title="Follow up {{ $line['category'] }}">
+                                     onclick="openFollowUpModal(this)" title="Follow up {{ $student->name }}">
                                     @if ($fu)
                                         <span class="badge {{ $followUpStatusColors[$fu->status] ?? 'badge-pending' }}">{{ $fu->status }}</span>
                                         <div class="fu-date">{{ $fu->followed_up_at->translatedFormat('d M Y') }}</div>
@@ -483,30 +480,30 @@
                                         <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
                                     @endif
                                 </div>
-                            @empty
-                                <span class="cand-sub">-</span>
-                            @endforelse
+                            @endif
                         </td>
 
-                        {{-- Catatan Admin (per program) --}}
+                        {{-- Catatan Admin (satu per siswa) --}}
                         <td style="vertical-align: middle;">
-                            @forelse ($lines as $line)
-                                @php $adminNote = trim($line['enrollment']->admin_note ?? ''); @endphp
-                                <div class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
-                                     style="{{ $lineStyle }}cursor:pointer;{{ $loop->index > 0 ? $lineBorder : '' }}"
-                                     data-url="{{ route('admin.siswa.note', [$student, 'enrollment' => $line['id']]) }}"
-                                     data-name="{{ $student->name }}"
-                                     data-note="{{ $adminNote }}"
-                                     onclick="openNoteModal(this)" title="{{ $adminNote ?: 'Tulis catatan' }}">
-                                    @if ($adminNote !== '')
-                                        <span style="max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">{{ $adminNote }}</span>
-                                    @else
-                                        <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
-                                    @endif
-                                </div>
-                            @empty
-                                <span class="cand-sub">-</span>
-                            @endforelse
+                            @php
+                                // Gabungkan catatan siswa dengan catatan lama per program supaya tidak ada yang hilang
+                                $adminNote = collect([$student->admin_note])
+                                    ->concat($student->enrollments->pluck('admin_note'))
+                                    ->map(fn ($n) => trim($n ?? ''))
+                                    ->filter()->unique()->implode("\n");
+                            @endphp
+                            <div class="note-cell {{ $adminNote !== '' ? 'has-note' : '' }}"
+                                 style="{{ $lineStyle }}cursor:pointer;"
+                                 data-url="{{ route('admin.siswa.note', $student) }}"
+                                 data-name="{{ $student->name }}"
+                                 data-note="{{ $adminNote }}"
+                                 onclick="openNoteModal(this)" title="{{ $adminNote ?: 'Tulis catatan' }}">
+                                @if ($adminNote !== '')
+                                    <span style="max-width:160px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;">{{ $adminNote }}</span>
+                                @else
+                                    <span class="note-empty"><i class="fa-solid fa-plus"></i> Tambah</span>
+                                @endif
+                            </div>
                         </td>
 
                         {{-- Aksi (satu set tombol per program) --}}
