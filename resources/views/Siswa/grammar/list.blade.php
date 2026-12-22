@@ -120,7 +120,7 @@
             <tr class="is-clickable {{ in_array($g['no'], $learned) ? 'is-learned' : '' }}"
                 data-no="{{ $g['no'] }}"
                 data-search="{{ mb_strtolower($g['hanzi'].' '.$g['arti'].' '.$g['pinyin'].' '.$g['fungsi'].' '.$g['pola']) }}">
-                <td class="gl-no">{{ $g['no'] }}</td>
+                <td class="gl-no">{{ $loop->iteration }}</td>
                 <td>
                     <span class="gl-hanzi">{{ $han }}</span>
                     @if($note)<span class="gl-sub">{{ $note }}</span>@endif

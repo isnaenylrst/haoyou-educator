@@ -459,12 +459,13 @@ class ConsultationController extends Controller
             }
 
             $teacher = $lockedSlot->teacher;
+            $notes   = $validated['notes'] ?? null;
 
             if ($validated['action'] === 'confirm') {
                 $lockedSlot->update([
                     'status'                 => 'Booked',
                     'teacher_booking_status' => 'Confirmed',
-                    'booking_notes'          => $validated['notes'] ? ($lockedSlot->booking_notes . "\nCatatan Owner: " . $validated['notes']) : $lockedSlot->booking_notes,
+                    'booking_notes'          => filled($notes) ? ($lockedSlot->booking_notes . "\nCatatan Owner: " . $notes) : $lockedSlot->booking_notes,
                 ]);
 
                 // Buat entri jadwal di consultations
@@ -497,7 +498,7 @@ class ConsultationController extends Controller
                     'teacher_booking_status' => 'Rejected',
                     'booked_by_teacher_id'   => null,
                     'class_id'               => null,
-                    'booking_notes'          => $validated['notes'] ? "Ditolak: " . $validated['notes'] : null,
+                    'booking_notes'          => filled($notes) ? "Ditolak: " . $notes : null,
                 ]);
 
                 // Notifikasi penolakan ke guru

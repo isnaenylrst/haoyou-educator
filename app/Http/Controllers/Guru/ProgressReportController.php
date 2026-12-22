@@ -151,7 +151,7 @@ class ProgressReportController extends Controller
             ->whereNotNull('file_path')->with('student')->latest('id')->take(15)->get();
 
         $template = $classId ? ProgressReportTemplate::forClass($classId) : null;
-        $templateMissing = $classId && $classes->contains('id', $classId) && !$template && config('progress_report.require_template');
+        $templateMissing = $classId && $classes->contains('id', $classId) && ProgressReportTemplate::isMissingFor($classId);
         $templateName = $template?->name;
         $templateMessage = $templateMissing ? $this->templateMissingMessage($classId) : null;
 
@@ -259,7 +259,7 @@ class ProgressReportController extends Controller
     public function form(int $enrollment)
     {
         $e = $this->myEnrollment($enrollment);
-        if (config('progress_report.require_template') && !ProgressReportTemplate::forClass($e->class_id)) {
+        if (ProgressReportTemplate::isMissingFor($e->class_id)) {
             return redirect()->route('teacher.progress-report', ['class_id' => $e->class_id])
                 ->with('error', $this->templateMissingMessage($e->class_id));
         }
@@ -295,7 +295,9 @@ class ProgressReportController extends Controller
             ? $this->deadlineMessage($e->class_id, $report)
             : ($isLate ? $this->lateWarning($e->class_id, $report) : ($report?->review_note ? 'Dikembalikan Kurikulum: ' . $report->review_note : null));
         if (!$template && !$notice) {
-            $notice = 'Kurikulum belum membuat template Learning Materials untuk program kelas ini, jadi kolom Learning Materials masih bisa Anda isi sendiri.';
+            $notice = ProgressReportTemplate::isPrivateClass($e->class_id)
+                ? 'Kelas Private: Learning Materials, Achievement Level, dan Description diisi sendiri oleh guru.'
+                : 'Kurikulum belum membuat template Learning Materials untuk program kelas ini, jadi kolom Learning Materials masih bisa Anda isi sendiri.';
         }
 
         return view('progress-report.editor', [
@@ -325,7 +327,7 @@ class ProgressReportController extends Controller
     public function store(Request $request, int $enrollment)
     {
         $e = $this->myEnrollment($enrollment);
-        if (config('progress_report.require_template') && !ProgressReportTemplate::forClass($e->class_id)) {
+        if (ProgressReportTemplate::isMissingFor($e->class_id)) {
             return back()->with('error', $this->templateMissingMessage($e->class_id));
         }
         $teacher = $this->teacher();

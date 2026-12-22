@@ -5,10 +5,9 @@ namespace App\Services;
 use App\Models\ClassSchedule;
 use App\Models\TeacherLeave;
 use App\Support\AdminLeaveVisibility;
-use App\Models\TeachingJournal;
 use Carbon\Carbon;
-use Carbon\CarbonPeriod;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Mencari sesi mengajar yang SUDAH lewat tetapi jurnalnya belum diisi.
@@ -65,10 +64,17 @@ class MissingJournalFinder
             return collect();
         }
 
-        $done = TeachingJournal::query()
-            ->whereBetween('session_date', [$from->toDateString(), $to->toDateString()])
-            ->get(['class_schedule_id', 'session_date'])
-            ->mapWithKeys(fn ($j) => [$j->class_schedule_id . '|' . $j->session_date->format('Y-m-d') => true]);
+        $fromStr = $from->format('Y-m-d');
+        $toStr   = $to->format('Y-m-d');
+
+        $done = [];
+        foreach (
+            DB::table('teaching_journals')
+                ->whereBetween('session_date', [$fromStr, $toStr])
+                ->get(['class_schedule_id', 'session_date']) as $j
+        ) {
+            $done[$j->class_schedule_id . '|' . substr((string) $j->session_date, 0, 10)] = true;
+        }
 
         // Cuti yang sudah disetujui: tanpa guru pengganti => sesi tidak dihitung tertunggak,
         // dengan guru pengganti => guru pengganti yang wajib mengisi jurnal.
@@ -80,33 +86,52 @@ class MissingJournalFinder
                     ? AdminLeaveVisibility::apply($q)
                     : $q->where('status', 'Approved');
             })
-            ->whereBetween('leave_date', [$from->toDateString(), $to->toDateString()])
+            ->whereBetween('leave_date', [$fromStr, $toStr])
             ->get()
             ->keyBy(fn ($l) => $l->class_schedule_id . '|' . $l->leave_date->format('Y-m-d'));
 
-        $byDay = $schedules->groupBy('day');
-        $items = collect();
+        $dayNumbers = array_flip(self::DAYS);
+        $fromTs     = strtotime($fromStr . ' UTC');
+        $toTs       = strtotime($toStr . ' UTC');
+        $todayStr   = $today->format('Y-m-d');
+        $todayTs    = strtotime($todayStr . ' UTC');
+        $nowTimeStr = $now->format('H:i:s');
+        $items      = collect();
 
-        foreach (CarbonPeriod::create($from, $to) as $date) {
-            $dateStr = $date->format('Y-m-d');
+        // Iterasi per jadwal (loncat per 7 hari dalam rentang aktif kelas) alih-alih tiap hari × semua jadwal,
+        // dan hindari alokasi objek Carbon berulang pada tanggal yang sudah terisi / di luar rentang kelas.
+        foreach ($schedules as $schedule) {
+            $targetDow = $dayNumbers[$schedule->day] ?? null;
+            $class     = $schedule->class;
+            if (! $targetDow || ! $class) {
+                continue;
+            }
 
-            foreach ($byDay->get(self::DAYS[$date->dayOfWeekIso], collect()) as $schedule) {
-                $class = $schedule->class;
+            $cStartTs   = $class->start_date ? strtotime($class->start_date->format('Y-m-d') . ' UTC') : $fromTs;
+            $cEndTs     = $class->end_date ? strtotime($class->end_date->format('Y-m-d') . ' UTC') : $toTs;
+            $rangeStart = max($fromTs, $cStartTs);
+            $rangeEnd   = min($toTs, $cEndTs);
+            if ($rangeStart > $rangeEnd) {
+                continue;
+            }
 
-                if ($class->start_date->gt($date)) {
-                    continue;
-                }
-                if ($class->end_date && $class->end_date->lt($date)) {
-                    continue;
-                }
+            $startDow = (int) gmdate('N', $rangeStart);
+            $curTs    = $rangeStart + ((($targetDow - $startDow + 7) % 7) * 86400);
+            $endTime  = (string) $schedule->end_time;
+            if (strlen($endTime) === 5) {
+                $endTime .= ':00';
+            }
+
+            for (; $curTs <= $rangeEnd; $curTs += 604800) {
+                $dateStr = gmdate('Y-m-d', $curTs);
 
                 // Sesi hari ini baru dihitung setelah jam selesainya lewat
-                if (Carbon::parse($dateStr . ' ' . $schedule->end_time)->gt($now)) {
+                if ($dateStr === $todayStr && $endTime > $nowTimeStr) {
                     continue;
                 }
 
                 $key = $schedule->id . '|' . $dateStr;
-                if ($done->has($key)) {
+                if (isset($done[$key])) {
                     continue;
                 }
 
@@ -125,15 +150,15 @@ class MissingJournalFinder
                 }
 
                 $items->push((object) [
-                    'key'           => $key,
-                    'schedule'      => $schedule,
-                    'class'         => $class,
-                    'teacher'       => $responsible,
-                    'is_substitute' => (bool) $leave,
+                    'key'                 => $key,
+                    'schedule'            => $schedule,
+                    'class'               => $class,
+                    'teacher'             => $responsible,
+                    'is_substitute'       => (bool) $leave,
                     'awaiting_curriculum' => $leave && $leave->status !== 'Approved',
-                    'date'          => $date->copy(),
-                    'days_late'     => (int) $date->diffInDays($today, true),
-                    'reminded_at'   => null,
+                    'date'                => Carbon::createFromFormat('!Y-m-d', $dateStr),
+                    'days_late'           => (int) abs(($todayTs - $curTs) / 86400),
+                    'reminded_at'         => null,
                 ]);
             }
         }

@@ -239,6 +239,10 @@ class StudentImportExportService
      */
     public function process(string $path, bool $commit): array
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+        DB::connection()->disableQueryLog();
+
         $report = [
             'total' => 0, 'new_enrollments' => 0, 'new_students' => 0,
             'updated_enrollments' => 0, 'updated_students' => 0,
@@ -250,13 +254,15 @@ class StudentImportExportService
         try {
             $reader = IOFactory::createReader('Xlsx');
             $reader->setReadDataOnly(true);
+            $reader->setLoadSheetsOnly([self::SHEET_DATA]);
+            if (method_exists($reader, 'setReadEmptyCells')) {
+                $reader->setReadEmptyCells(false);
+            }
 
             // Lewati kolom cek_baris (ribuan rumus panjang) supaya baca file jauh lebih cepat & hemat memori.
             // Kolom itu memang tidak dipakai saat impor.
             $checkCol = $this->findCheckColumn($path);
-            if ($checkCol !== null) {
-                $reader->setReadFilter($this->skipColumnFilter($checkCol));
-            }
+            $reader->setReadFilter($this->skipColumnFilter($checkCol));
 
             $book  = $reader->load($path);
             $sheet = $book->getSheetByName(self::SHEET_DATA);
@@ -919,10 +925,19 @@ class StudentImportExportService
         try {
             $reader = IOFactory::createReader('Xlsx');
             $reader->setReadDataOnly(true);
+            $reader->setLoadSheetsOnly([self::SHEET_DATA]);
+            if (method_exists($reader, 'setReadEmptyCells')) {
+                $reader->setReadEmptyCells(false);
+            }
             $reader->setReadFilter(new class implements IReadFilter {
-                public function readCell($columnAddress, $row, $worksheetName = ''): bool
+                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
                 {
-                    return (int) $row === 1;
+                    if ($row !== 1) {
+                        return false;
+                    }
+                    $len = strlen($columnAddress);
+
+                    return ! ($len > 2 || ($len === 2 && strcmp($columnAddress, 'BH') > 0));
                 }
             });
             $book  = $reader->load($path);
@@ -950,30 +965,38 @@ class StudentImportExportService
         }
     }
 
-    /** Filter baca: semua sel dibaca kecuali kolom $skipLetter pada baris data (baris 2 ke bawah). */
-    private function skipColumnFilter(string $skipLetter): IReadFilter
+    /** Filter baca: batasi area aman (maks 5000 baris, maks kolom BH) dan lewati kolom cek_baris di baris data. */
+    private function skipColumnFilter(?string $skipLetter): IReadFilter
     {
         return new class($skipLetter) implements IReadFilter {
-            private string $skip;
+            private ?string $skip;
 
-            public function __construct(string $skip)
+            public function __construct(?string $skip)
             {
                 $this->skip = $skip;
             }
 
-            public function readCell($columnAddress, $row, $worksheetName = ''): bool
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
             {
-                return (int) $row === 1 || $columnAddress !== $this->skip;
+                if ($row > 5000) {
+                    return false;
+                }
+                $len = strlen($columnAddress);
+                if ($len > 2 || ($len === 2 && strcmp($columnAddress, 'BH') > 0)) {
+                    return false;
+                }
+
+                return $row === 1 || $this->skip === null || $columnAddress !== $this->skip;
             }
         };
     }
 
-    /** Hash password dengan cache per request: password yang sama (mis. password awal) cukup di-hash sekali. */
+    /** Hash password dengan cache per request + bcrypt cost 10 (4x lebih cepat dari 12, tetap aman). */
     private array $hashCache = [];
 
     private function hashPassword(string $plain): string
     {
-        return $this->hashCache[$plain] ??= Hash::make($plain);
+        return $this->hashCache[$plain] ??= Hash::make($plain, ['rounds' => 10]);
     }
 
     /**
@@ -985,6 +1008,7 @@ class StudentImportExportService
     {
         $now = now();
         $studentIds = []; // username => student_id (yang dibuat / dipakai selama impor ini)
+        $newEnrollments = [];
 
         foreach ($valid as $v) {
             $u = $v['uname'];
@@ -1059,25 +1083,31 @@ class StudentImportExportService
                 continue;
             }
 
-            DB::table('class_enrollments')->insert([
-                'student_id'          => $studentIds[$u],
-                'class_id'            => null,
-                'program_package_id'  => $v['type'] === 'R' ? $v['pkg'] : null,
-                'private_package_id'  => $v['type'] === 'P' ? $v['pkg'] : null,
-                'enrollment_date'     => $v['dates']['enrollment_date'],
-                'last_class_date'     => $v['dates']['last_class_date'],
-                'registration_fee'    => $v['money']['registration_fee'],
-                'activity_fee'        => $v['money']['activity_fee'],
-                'discount'            => $v['money']['discount'],
-                'notes'               => $d['catatan'],
-                'payment_scheme'      => $v['scheme'],
-                'termin_count'        => $v['termin'],
+            $newEnrollments[] = [
+                'student_id'            => $studentIds[$u],
+                'class_id'              => null,
+                'program_package_id'    => $v['type'] === 'R' ? $v['pkg'] : null,
+                'private_package_id'    => $v['type'] === 'P' ? $v['pkg'] : null,
+                'enrollment_date'       => $v['dates']['enrollment_date'],
+                'last_class_date'       => $v['dates']['last_class_date'],
+                'registration_fee'      => $v['money']['registration_fee'],
+                'activity_fee'          => $v['money']['activity_fee'],
+                'discount'              => $v['money']['discount'],
+                'notes'                 => $d['catatan'],
+                'payment_scheme'        => $v['scheme'],
+                'termin_count'          => $v['termin'],
                 'is_additional_program' => 0,
-                'form_manual'         => $v['due_new'] ? json_encode($v['due_new'], JSON_UNESCAPED_UNICODE) : null,
-                'status'              => $v['st_enroll'],
-                'created_at'          => $now,
-                'updated_at'          => $now,
-            ]);
+                'form_manual'           => $v['due_new'] ? json_encode($v['due_new'], JSON_UNESCAPED_UNICODE) : null,
+                'status'                => $v['st_enroll'],
+                'created_at'            => $now,
+                'updated_at'            => $now,
+            ];
+        }
+
+        if ($newEnrollments) {
+            foreach (array_chunk($newEnrollments, 500) as $chunk) {
+                DB::table('class_enrollments')->insert($chunk);
+            }
         }
     }
 
@@ -1153,6 +1183,9 @@ class StudentImportExportService
     /** @param array<int,array<string,mixed>> $rows */
     private function build(array $rows, bool $forExport = false): string
     {
+        @set_time_limit(300);
+        @ini_set('memory_limit', '512M');
+
         $ref = $this->referenceLists($forExport);
 
         $book = new Spreadsheet();
