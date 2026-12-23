@@ -1162,23 +1162,32 @@ class SiswaController extends Controller
         abort_unless($own, 404);
     }
 
+    /**
+     * Hapus siswa PERMANEN beserta pembayaran, absensi, progress report, enrollment, dan akun loginnya.
+     */
     public function destroy(Student $siswa)
     {
         $name = $siswa->name;
-        $hasAttendance = $siswa->attendances()->exists();
-        $hasProgressReports = $siswa->progressReports()->exists();
-        $hasPayments = $siswa->enrollments()
-            ->whereHas('packagePayments')
-            ->exists();
 
-        if ($hasAttendance || $hasProgressReports || $hasPayments) {
-            return redirect()
-                ->route('admin.siswa')
-                ->with('error', "Data siswa {$name} tidak bisa dihapus karena sudah punya riwayat absensi/laporan/pembayaran. Ubah status siswa menjadi Cuti atau Lulus sebagai gantinya.");
+        try {
+            DB::transaction(function () use ($siswa) {
+                $account = $siswa->user;
+                $enrollmentIds = ClassEnrollment::withTrashed()->where('student_id', $siswa->id)->pluck('id');
+
+                \App\Models\Payment::withTrashed()->whereIn('enrollment_id', $enrollmentIds)->forceDelete();
+                Attendance::where('student_id', $siswa->id)->delete();
+                $siswa->progressReports()->delete();
+                $siswa->enrollments()->withTrashed()->forceDelete();
+                $siswa->delete();
+                $account?->delete();
+            });
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+
+            return back()->with('error', "Data siswa {$name} gagal dihapus karena masih terhubung dengan data lain. Cek storage/logs/laravel.log.");
         }
 
-        $siswa->enrollments()->delete();
-        $siswa->delete();
+        Log::info('Siswa dihapus permanen', ['student_id' => $siswa->id, 'name' => $name, 'deleted_by' => auth()->id()]);
 
         return redirect()
             ->route('admin.siswa')

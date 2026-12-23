@@ -557,6 +557,20 @@
                                             <i class="fa-solid fa-layer-group"></i>
                                         </button>
                                     @endif
+                                    @if ($loop->first)
+                                        <form method="POST" action="{{ route('admin.siswa.destroy', $student) }}" style="margin:0;"
+                                              data-confirm="Hapus siswa {{ $student->name }}? Pembayaran, absensi, progress report, enrollment, dan akun loginnya akan ikut terhapus permanen dari sistem."
+                                              onsubmit="return confirm(this.dataset.confirm)">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="icon-btn hv" title="Hapus Siswa" style="color:#dc2626;">
+                                                <i class="fa-regular fa-trash-can"></i>
+                                            </button>
+                                        </form>
+                                    @else
+                                        {{-- penyeimbang supaya ikon antar baris tetap sejajar --}}
+                                        <span class="icon-btn" style="visibility:hidden;" aria-hidden="true"></span>
+                                    @endif
                                 </div>
                             @empty
                                 <div class="row-actions">
@@ -566,6 +580,15 @@
                                     <a class="icon-btn hv hv-next" title="Lanjut Program Berikutnya" href="{{ route('admin.siswa.continue.program', $student) }}">
                                         <i class="fa-solid fa-forward"></i>
                                     </a>
+                                    <form method="POST" action="{{ route('admin.siswa.destroy', $student) }}" style="margin:0;"
+                                          data-confirm="Hapus siswa {{ $student->name }}? Pembayaran, absensi, progress report, enrollment, dan akun loginnya akan ikut terhapus permanen dari sistem."
+                                          onsubmit="return confirm(this.dataset.confirm)">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="icon-btn hv" title="Hapus Siswa" style="color:#dc2626;">
+                                            <i class="fa-regular fa-trash-can"></i>
+                                        </button>
+                                    </form>
                                 </div>
                             @endforelse
                         </td>
