@@ -444,9 +444,20 @@ class CalonSiswaController extends Controller
                 ->with('error', 'Lead ini sudah menjadi siswa aktif dan tidak bisa dihapus.');
         }
 
-        DB::transaction(function () use ($candidateStudent) {
-            $candidateStudent->delete();
-        });
+        try {
+            DB::transaction(function () use ($candidateStudent) {
+                // riwayat follow up dan jadwal tersedia ikut dihapus
+                $candidateStudent->followUps()->delete();
+                $candidateStudent->availableSchedules()->delete();
+                $candidateStudent->delete();
+            });
+        } catch (\Illuminate\Database\QueryException $e) {
+            report($e);
+
+            return redirect()
+                ->route('admin.calon-siswa.index')
+                ->with('error', 'Data calon siswa gagal dihapus karena masih terhubung dengan data lain.');
+        }
 
         return redirect()
             ->route('admin.calon-siswa.index')

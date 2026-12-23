@@ -112,6 +112,13 @@
     </div>
 
     {{-- ========================= FILTER ========================= --}}
+    @if (session('success'))
+        <div class="sd-alert ok">{{ session('success') }}</div>
+    @endif
+    @if (session('error'))
+        <div class="sd-alert err">{{ session('error') }}</div>
+    @endif
+
     <form method="GET" action="{{ route('admin.calon-siswa.index') }}" id="filterForm">
         @if (request('kartu'))
             <input type="hidden" name="kartu" value="{{ request('kartu') }}">
@@ -296,6 +303,16 @@
                                     title="Jadikan Siswa">
                                     <i class="fa-solid fa-user-check"></i>
                                 </a>
+
+                                <form method="POST" action="{{ route('admin.calon-siswa.destroy', $candidate->id) }}" style="margin:0;"
+                                    data-confirm="Hapus calon siswa {{ $candidate->name }}? Data diri, riwayat follow up, dan jadwal tersedianya akan ikut terhapus permanen dari sistem."
+                                    onsubmit="return confirm(this.dataset.confirm)">
+                                    @csrf
+                                    @method('DELETE')
+                                    <button type="submit" class="icon-btn" title="Hapus" style="color:#dc2626;">
+                                        <i class="fa-regular fa-trash-can"></i>
+                                    </button>
+                                </form>
                             </div>
                         </td>
                     </tr>

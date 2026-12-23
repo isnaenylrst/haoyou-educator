@@ -1130,6 +1130,10 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
             ->name('siswa.replacement.bill.invoice');
         Route::put('/siswa/{siswa}/akun', [SiswaController::class, 'updateAccount'])
             ->name('siswa.account');
+
+        // Hapus Siswa
+        Route::delete('/siswa/{siswa}', [SiswaController::class, 'destroy'])
+            ->name('siswa.destroy');
     });
 
     // ENROLLMENTS
