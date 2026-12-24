@@ -280,11 +280,15 @@
                 <div class="alert alert-light border small py-2 px-3 mb-3">
                     <i class="fa-solid fa-book-open text-primary me-1"></i> <strong>Learning Material (Template Kurikulum):</strong>
                     <div class="mt-1">
-                        @if ($curriculumMaterial)
-                            <div class="text-dark">{!! \App\Support\RichText::render($curriculumMaterial) !!}</div>
-                        @else
-                            <span class="text-muted">-</span>
-                        @endif
+                        @foreach ($curriculumTemplate?->meetings ?? [] as $m)
+                            <div class="tpl-material text-dark" data-meeting="{{ $m->meeting_number }}"
+                                 @if ((int) $m->meeting_number !== $curriculumMeetingNo) hidden @endif>
+                                {!! \App\Support\RichText::render($m->materials) !!}
+                            </div>
+                        @endforeach
+                        <span class="tpl-empty text-muted" @if ($curriculumMaterial) hidden @endif>
+                            Tidak ada materi template untuk pertemuan ini.
+                        </span>
                     </div>
                 </div>
 
@@ -526,6 +530,21 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         document.querySelectorAll('.journal-form').forEach(syncPointSelects);
+    });
+    // Learning Material mengikuti angka "Pertemuan ke-"
+    document.addEventListener('input', e => {
+        if (e.target.name !== 'meeting_number') return;
+        const form = e.target.closest('.journal-form');
+        if (!form) return;
+
+        let found = false;
+        form.querySelectorAll('.tpl-material').forEach(el => {
+            const match = Number(el.dataset.meeting) === Number(e.target.value);
+            el.hidden = !match;
+            if (match && el.textContent.trim()) found = true;
+        });
+        const empty = form.querySelector('.tpl-empty');
+        if (empty) empty.hidden = found;
     });
     </script>
     @endpush
