@@ -104,7 +104,7 @@ class Document extends Model
 
     public function scopeLetters($query)
     {
-        return $query->whereIn('document_type', self::LETTER_TYPES);
+        return $query->whereIn('document_type', self::letterTypeCodes());
     }
 
     /** Apakah dokumen ini SOP yang ditujukan untuk guru. */
@@ -149,7 +149,7 @@ class Document extends Model
         };
     }
 
-    /** Ringkasan penerima (relasi `recipients.teacher` harus sudah dimuat). */
+    /** Ringkasan penerima (relasi `recipients` sebaiknya sudah dimuat). */
     public function getRecipientLabelAttribute(): string
     {
         if ($this->visibility === 'Teacher') {
@@ -157,24 +157,24 @@ class Document extends Model
         }
 
         $names = $this->recipients
-            ->map(fn ($u) => $u->teacher->name ?? $u->username)
+            ->map(fn ($u) => $u->teacher->name ?? $u->student->name ?? $u->curriculum->name ?? $u->name ?? $u->username)
             ->filter()
             ->values();
 
         if ($names->isEmpty()) {
-            return 'Guru tertentu';
+            return 'Penerima tertentu';
         }
 
         return $names->take(3)->implode(', ')
             . ($names->count() > 3 ? ' dan ' . ($names->count() - 3) . ' lainnya' : '');
     }
 
-    /** Jumlah surat yang belum dibuka oleh user (guru) ini. */
+    /** Jumlah surat yang belum dibuka oleh user ini. */
     public static function unreadLettersFor(int $userId): int
     {
         return DB::table('document_recipients as r')
             ->join('documents as d', 'd.id', '=', 'r.document_id')
-            ->whereIn('d.document_type', Document::LETTER_TYPES)
+            ->whereIn('d.document_type', Document::letterTypeCodes())
             ->where('r.user_id', $userId)
             ->whereNull('r.read_at')
             ->count();

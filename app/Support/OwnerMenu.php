@@ -29,6 +29,7 @@ class OwnerMenu
                     ['Antrean TTD', 'fa-signature', '/owner/ttd', 'Tanda tangan digital progress report & sertifikat'],
                     ['Rekap Pengajuan', 'fa-receipt', '/owner/pengajuan', 'Rekap dan persetujuan pengajuan reimburse & pembelian'],
                     ['Landing Page', 'fa-pen-ruler', '/owner/landing-page', 'Ubah teks, foto, dan video landing page'],
+                    ['Surat Masuk', 'fa-inbox', '/owner/surat-masuk', 'Surat yang dikirim untuk Owner'],
                     ['Profil & Tanda Tangan', 'fa-signature', '/profil', 'Profil akun dan tanda tangan digital Owner'],
                 ],
             ],

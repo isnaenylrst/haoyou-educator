@@ -160,7 +160,8 @@
             ['Monitoring Belajar Mandiri', 'fa-chart-simple', '/kurikulum/belajar-mandiri', 'kurikulum/belajar-mandiri*'],
         ]],
         ['label' => 'Komunikasi', 'items' => [
-            ['Pemberitahuan Surat', 'fa-envelope', '/kurikulum/surat', 'kurikulum/surat*'],
+            // ['Pemberitahuan Surat', 'fa-envelope', '/kurikulum/surat', ['kurikulum/surat', 'kurikulum/surat/*']],
+            ['Surat Masuk', 'fa-inbox', '/kurikulum/surat-masuk', 'kurikulum/surat-masuk*'],
         ]],
         ['label' => 'Akun', 'items' => [
             ['Profil & Tanda Tangan', 'fa-signature', '/profil', 'profil*'],
@@ -204,6 +205,16 @@
     </div>
 
     <nav class="sidebar-scroll" id="sidebarNav">
+        @php
+            // Badge surat belum dibaca: tiap role punya satu menu surat miliknya sendiri
+            $suratUrl = match (auth()->user()->level?->nama_level) {
+                'Teacher'    => '/guru/surat',
+                'Curriculum' => '/kurikulum/surat-masuk',
+                'Owner'      => '/owner/surat-masuk',
+                default      => null,
+            };
+            $suratBaru = \App\Models\Document::unreadLettersFor(auth()->id());
+        @endphp
         @foreach($menu as $group)
             @if($group['label'])
                 <div class="nav-label" @if(!empty($group['color'])) style="color: {{ $group['color'] }}" @endif>{{ $group['label'] }}</div>
@@ -212,6 +223,9 @@
                 <a href="{{ url($url) }}" class="nav-link-item {{ request()->is($pattern) ? 'active' : '' }}" title="{{ $text }}">
                     <i class="fa-solid {{ $icon }}"></i>
                     <span class="nav-text">{{ $text }}</span>
+                    @if($url === $suratUrl && $suratBaru > 0)
+                        <span class="badge bg-danger rounded-pill ms-auto px-2" style="font-size: 10px;" title="{{ $suratBaru }} surat belum dibaca">{{ $suratBaru }}</span>
+                    @endif
                 </a>
             @endforeach
         @endforeach

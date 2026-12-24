@@ -71,6 +71,7 @@ use App\Http\Controllers\Admin\FollowUpTemplateController;
 use App\Http\Controllers\Admin\LandingPageController;
 use App\Http\Controllers\Admin\FollowUpStatusController;
 use App\Http\Controllers\Admin\PoinSiswaController;
+use App\Http\Controllers\Admin\LetterController as AdminLetterController;
 
 
 // ===== GURU =====
@@ -108,6 +109,7 @@ use App\Http\Controllers\Owner\SubmissionRecapController as OwnerSubmissionRecap
 use App\Http\Controllers\Owner\SelfLearningVideoController as OwnerSelfLearningVideoController;
 use App\Http\Controllers\Owner\SelfStudySettingController as OwnerSelfStudySettingController;
 
+use App\Http\Controllers\SuratMasukController;
 /*
 |--------------------------------------------------------------------------
 | LANDING PAGE
@@ -304,6 +306,15 @@ Route::middleware(['auth', 'role:Student'])->group(function () {
         Route::get('materi', [VocabController::class, 'materi'])->name('materi');
         Route::get('materi/{material}/lihat', [VocabController::class, 'materiLihat'])->name('materi.lihat');
         Route::get('materi/{material}/unduh', [VocabController::class, 'materiUnduh'])->name('materi.unduh');
+    });
+
+    // Tempel di dalam grup SISWA (role:Student)
+    Route::prefix('surat-masuk')->name('surat-masuk.')->controller(SuratMasukController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::patch('/baca-semua', 'readAll')->name('read-all');
+        Route::get('/{document}', 'show')->name('show');
+        Route::get('/{document}/download', 'download')->name('download');
+        Route::patch('/{document}/baca', 'read')->name('read');
     });
 
     //BELAJAR GRAMMAR
@@ -703,6 +714,15 @@ Route::middleware(['auth', 'role:Curriculum'])
             ->name('hasil-konsultasi.revisi.download');
         Route::get('/hasil-konsultasi/revisi/message/{message}/download', [KurikulumConsultationResultController::class, 'downloadMessageAttachment'])
             ->name('hasil-konsultasi.revisi.message-download');
+
+        // Tempel di dalam grup KURIKULUM
+        Route::prefix('surat-masuk')->name('surat-masuk.')->controller(SuratMasukController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::patch('/baca-semua', 'readAll')->name('read-all');
+            Route::get('/{document}', 'show')->name('show');
+            Route::get('/{document}/download', 'download')->name('download');
+            Route::patch('/{document}/baca', 'read')->name('read');
+        });
     });
 
     // Cetak Lembar Pengajuan (Dapat diakses Kurikulum, Admin, Owner, dan Guru Pengaju)
@@ -992,7 +1012,15 @@ Route::middleware(['auth', 'role:Owner'])
         // PENGATURAN LANDING PAGE
         Route::get('/landing-page/{section?}', [LandingPageController::class, 'edit'])->name('landing.edit');
         Route::put('/landing-page/{section}', [LandingPageController::class, 'update'])->name('landing.update');
-        Route::delete('/landing-page/{section}', [LandingPageController::class, 'reset'])->name('landing.reset');     
+        Route::delete('/landing-page/{section}', [LandingPageController::class, 'reset'])->name('landing.reset');  
+        
+        Route::prefix('surat-masuk')->name('surat-masuk.')->controller(SuratMasukController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::patch('/baca-semua', 'readAll')->name('read-all');
+            Route::get('/{document}', 'show')->name('show');
+            Route::get('/{document}/download', 'download')->name('download');
+            Route::patch('/{document}/baca', 'read')->name('read');
+        });
         });
 
 /*
@@ -1473,4 +1501,12 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
     Route::get('/landing-page/{section?}', [LandingPageController::class, 'edit'])->name('landing.edit');
     Route::put('/landing-page/{section}', [LandingPageController::class, 'update'])->name('landing.update');
     Route::delete('/landing-page/{section}', [LandingPageController::class, 'reset'])->name('landing.reset');
+
+        // PEMBERITAHUAN SURAT
+    Route::get('/surat', [AdminLetterController::class, 'index'])->name('surat');
+    Route::post('/surat', [AdminLetterController::class, 'store'])->name('surat.store');
+    Route::put('/surat/{document}', [AdminLetterController::class, 'update'])->name('surat.update');
+    Route::get('/surat/{document}/berkas', [AdminLetterController::class, 'file'])->name('surat.file');
+    Route::get('/surat/{document}/download', [AdminLetterController::class, 'download'])->name('surat.download');
+    Route::delete('/surat/{document}', [AdminLetterController::class, 'destroy'])->name('surat.destroy');
 });

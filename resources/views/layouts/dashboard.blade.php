@@ -367,6 +367,15 @@
                 <span class="ico">🔔</span> Notifikasi
             </a>
 
+            <a href="{{ route('surat-masuk.index') }}"
+               class="side-link {{ request()->routeIs('surat-masuk.*') ? 'is-active' : '' }}">
+                <span class="ico">✉️</span> Surat Masuk
+                @php $suratBaru = \App\Models\Document::unreadLettersFor(auth()->id()); @endphp
+                @if ($suratBaru > 0)
+                    <span style="margin-left:auto;background:#dc3545;color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;">{{ $suratBaru }}</span>
+                @endif
+            </a>
+
             <a href="{{ route('program.index') }}"
                class="side-link alumni-restricted {{ request()->routeIs('program.*') ? 'is-active' : '' }}">
                 <span class="ico">📘</span> Program Belajar
