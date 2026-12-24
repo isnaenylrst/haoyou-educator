@@ -1761,6 +1761,75 @@ class KelasController extends Controller
     }
 
     /**
+     * Tanggal merah: pertemuan ini dan semua pertemuan sesudahnya DI HARI YANG SAMA mundur 1 minggu.
+     * Pertemuan di hari lain, yang sudah selesai, atau sudah punya jurnal tidak disentuh.
+     */
+    public function postponeForHoliday(Request $request, ClassSession $classSession)
+    {
+        if (! $classSession->canBeRescheduled() || $classSession->kind !== 'Regular' || ! $classSession->class_schedule_id) {
+            throw ValidationException::withMessages(['holiday' => 'Pertemuan ini tidak bisa dimundurkan.']);
+        }
+
+        $count = DB::transaction(function () use ($classSession) {
+            $sessions = ClassSession::where('class_id', $classSession->class_id)
+                ->where('class_schedule_id', $classSession->class_schedule_id)
+                ->where('kind', 'Regular')
+                ->whereNotIn('status', ['Completed', 'Cancelled'])
+                ->whereDoesntHave('journal')
+                ->whereDate('session_date', '>=', $classSession->session_date->toDateString())
+                ->orderByDesc('session_date') // dari yang paling akhir supaya tanggal tidak bertumpuk
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($sessions as $s) {
+                $newDate = $s->session_date->copy()->addWeek();
+
+                // Guru atau ruangan sudah terpakai di tanggal baru -> batalkan semuanya
+                $clash = ClassSession::where('class_id', '!=', $s->class_id)
+                    ->whereDate('session_date', $newDate->toDateString())
+                    ->where('status', '!=', 'Cancelled')
+                    ->where('start_time', '<', $s->end_time)
+                    ->where('end_time', '>', $s->start_time)
+                    ->where(function ($q) use ($s) {
+                        $q->whereRaw('1 = 0');
+                        if ($s->teacher_id) {
+                            $q->orWhere('teacher_id', $s->teacher_id);
+                        }
+                        if ($s->location_type === 'Studio' && $s->room) {
+                            $q->orWhere('room', $s->room);
+                        }
+                    })
+                    ->exists();
+
+                if ($clash) {
+                    throw ValidationException::withMessages([
+                        'holiday' => 'Guru atau ruangan bentrok pada ' . $newDate->locale('id')->translatedFormat('l, j M Y') . '.',
+                    ]);
+                }
+
+                $s->forceFill([
+                    'original_date' => $s->original_date ?? $s->session_date->toDateString(),
+                    'session_date'  => $newDate->toDateString(),
+                    'change_reason' => 'Mundur karena tanggal merah',
+                ])->save();
+            }
+
+            // Tanggal selesai kelas ikut pertemuan terakhir
+            $last = ClassSession::where('class_id', $classSession->class_id)
+                ->where('status', '!=', 'Cancelled')->max('session_date');
+
+            ClassModel::whereKey($classSession->class_id)->update(['end_date' => $last]);
+
+            return $sessions->count();
+        });
+
+        $message = "{$count} pertemuan dimundurkan 1 minggu.";
+        session()->flash('success', $message);
+
+        return response()->json(['message' => $message]);
+    }
+
+    /**
      * Ubah jadwal: satu pertemuan saja ("one") atau pertemuan ini dan seterusnya ("following").
      * Opsional (hanya "one"): jadikan pertemuan ini Home Visit. Dibayar dulu, lalu dijadwalkan,
      * dalam satu transaksi: kalau salah satu gagal, dua-duanya dibatalkan.

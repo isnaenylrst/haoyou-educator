@@ -1252,6 +1252,9 @@ Route::middleware(['auth', 'role:Admin'])->prefix('admin')->name('admin.')->grou
         // Ajukan kelas
         Route::post('/{id}/ajukan', [KelasController::class, 'storeOffer'])
             ->name('kelas.offer.store');
+
+        Route::post('/pertemuan/{classSession}/libur', [KelasController::class, 'postponeForHoliday'])
+            ->name('kelas.sessions.holiday');
     });
 
     // PROGRAM & LEVEL
