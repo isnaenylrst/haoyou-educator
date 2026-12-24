@@ -225,7 +225,7 @@
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Lokasi <span class="text-danger">*</span></label>
                         <div class="d-flex gap-4">
-                            @foreach (['Di Haoyou', 'Visit ke rumah'] as $loc)
+                            @foreach (['Di Haoyou', 'Visit ke rumah', 'Online'] as $loc)
                                 <label class="d-flex align-items-center gap-2">
                                     <input type="radio" name="location" value="{{ $loc }}" required
                                            @checked($locationVal === $loc)> {{ $loc }}
