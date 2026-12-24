@@ -815,6 +815,35 @@ class JadwalController extends Controller
             $byDay[$dayIndex] = $items;
         }
 
+        // Nama siswa per kelas untuk ditampilkan di detail sesi
+        $classIds = collect($byDay)->flatten(1)->pluck('class_id')->filter()->unique();
+
+        $studentsByClass = ClassModel::query()
+            ->whereIn('id', $classIds)
+            ->with([
+                'enrollments' => fn ($e) => $e
+                    ->whereIn('status', self::COUNTED_ENROLLMENT_STATUSES)
+                    ->with('student:id,name'),
+            ])
+            ->get()
+            ->mapWithKeys(fn ($kelas) => [
+                $kelas->id => $kelas->enrollments
+                    ->pluck('student.name')
+                    ->filter()
+                    ->sort()
+                    ->values()
+                    ->all(),
+            ]);
+
+        foreach ($byDay as $dayIndex => $items) {
+            foreach ($items as $i => $item) {
+                // Pertemuan tambahan hanya untuk satu siswa, bukan seluruh kelas
+                $byDay[$dayIndex][$i]['student_names'] = $item['kind'] === 'Replacement'
+                    ? array_values(array_filter([$item['student_name']]))
+                    : $studentsByClass->get($item['class_id'], []);
+            }
+        }
+
         /*
         |--------------------------------------------------------------------------
         | 7. Trial calon siswa

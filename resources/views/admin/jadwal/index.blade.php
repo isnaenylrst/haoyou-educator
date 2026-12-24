@@ -670,6 +670,15 @@
                     <strong id="detail_students">-</strong>
                 </div>
 
+                <div class="detail-row" id="detail_names_row"
+                     style="display: none; flex-direction: column; align-items: stretch; gap: 8px;">
+                    <span>Daftar Siswa</span>
+                    <ol id="detail_names"
+                        style="margin: 0; padding: 10px 12px 10px 32px; columns: 2 180px; column-gap: 36px;
+                               border: 1px solid #e2e8f0;
+                               border-radius: 8px; list-style: decimal; text-align: left; font-weight: 500; line-height: 1.9;"></ol>
+                </div>
+
                 <div class="detail-row" id="detail_meeting_row">
                     <span>Pertemuan</span>
                     <strong id="detail_meeting">-</strong>
@@ -932,6 +941,15 @@
         document.getElementById('detail_students').textContent = hasCount
             ? data.students_count + ' siswa' + (data.student_name ? ' (' + data.student_name + ')' : '')
             : (data.student_name ?? '-');
+
+        const names = Array.isArray(data.student_names) ? data.student_names : [];
+        document.getElementById('detail_names_row').style.display = names.length ? '' : 'none';
+        document.getElementById('detail_names').replaceChildren(...names.map(name => {
+            const li = document.createElement('li');
+            li.textContent = name;
+            li.style.breakInside = 'avoid';
+            return li;
+        }));
 
         const meetingRow = document.getElementById('detail_meeting_row');
         const meeting = document.getElementById('detail_meeting');
