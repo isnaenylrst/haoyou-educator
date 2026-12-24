@@ -120,6 +120,13 @@
                         <span class="form-hint" id="rs_scope_hint"></span>
                     </div>
 
+                    <div class="form-field full" id="rs_holiday_field">
+                        <button type="button" class="btn btn-secondary" id="rs_holiday_btn" onclick="postponeHoliday()">
+                            <i class="fa-solid fa-calendar-xmark"></i> Tanggal merah: mundurkan 1 minggu
+                        </button>
+                        <span class="form-hint">Pertemuan ini dan sesudahnya di hari yang sama mundur seminggu. Hari lain tidak berubah.</span>
+                    </div>
+
                     {{-- "Pertemuan ini saja": pilih tanggal --}}
                     <div class="form-field" id="rs_date_field">
                         <label>Tanggal Baru *</label>
@@ -313,6 +320,7 @@
     const SESSIONS      = @json($sessionsData);
     const ROOM_OPTIONS  = @json($roomSuggestions);
     const CSRF_TOKEN    = @json(csrf_token());
+    const URL_HOLIDAY = @json(route('admin.kelas.sessions.holiday', ['classSession' => '__ID__']));
     const URL_RESCHEDULE = @json(route('admin.kelas.sessions.reschedule', ['classSession' => '__ID__']));
     const PAYERS        = @json($payers);
     const HV_FEE        = @json($homeVisitFee);
@@ -656,6 +664,7 @@
         document.querySelector('input[name="rs_scope"][value="one"]').checked = true;
         const following = document.getElementById('rs_scope_following');
         following.disabled = ! s.can_following;
+        document.getElementById('rs_holiday_field').style.display = s.can_following && s.can_reschedule ? '' : 'none';
         document.getElementById('rs_scope_hint').textContent = s.can_following
             ? '"Seterusnya" mengubah pola jadwal mingguan kelas: hari, jam, dan ruangan baru berlaku untuk pertemuan ini dan semua pertemuan sesudahnya.'
             : 'Pertemuan ini tidak punya pola mingguan yang berlaku, jadi hanya bisa diubah satu pertemuan.';
@@ -686,6 +695,27 @@
         document.getElementById('rs_placeholder').style.display = 'none';
         document.getElementById('rs_form').style.display = '';
         document.getElementById('rescheduleCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function postponeHoliday() {
+        if (! rsSession) return;
+        if (! confirm(`Mundurkan pertemuan ${rsSession.date_label} dan sesudahnya (hari yang sama) 1 minggu?`)) return;
+
+        const btn = document.getElementById('rs_holiday_btn');
+        btn.disabled = true;
+
+        try {
+            const res = await fetch(URL_HOLIDAY.replace('__ID__', rsSession.id), {
+                method: 'POST',
+                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': @json(csrf_token()) },
+            });
+            const body = await res.json();
+            if (! res.ok) throw new Error(body.message || 'Gagal memundurkan jadwal.');
+            location.reload();
+        } catch (e) {
+            alert(e.message);
+            btn.disabled = false;
+        }
     }
 
     function cancelReschedule() {
