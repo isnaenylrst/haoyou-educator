@@ -439,6 +439,14 @@ const MEETING_PLATFORMS = {
 
         const count = scheduleRowCount(prefix);
 
+        if (document.getElementById(prefix + '_type_private').checked) {
+            const valid = count >= 1 && count <= info.total;
+            hint.style.color = valid ? '#16a34a' : '#dc2626';
+            hint.textContent = 'Private: jadwal bebas, boleh lebih dari sekali seminggu (maksimal '
+                + info.total + ', sekarang ' + count + '). Total tetap ' + info.total + ' pertemuan.';
+            return;
+        }
+
         hint.style.color = count === info.perWeek ? '#16a34a' : '#dc2626';
         hint.textContent = 'Paket ini ' + info.total + ' pertemuan dalam ' + info.months + ' bulan, '
             + 'jadi jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu (sekarang ' + count + ').';
@@ -447,12 +455,16 @@ const MEETING_PLATFORMS = {
     function addScheduleRowChecked(prefix) {
         const info = packageInfo(prefix);
 
-        if (info && scheduleRowCount(prefix) >= info.perWeek) {
-            alert('Paket ini hanya ' + info.perWeek + '\u00d7 pertemuan per minggu. Hapus jadwal lain dulu kalau ingin menggantinya.');
+        const isPrivate = document.getElementById(prefix + '_type_private').checked;
+        const limit = info ? (isPrivate ? info.total : info.perWeek) : 0;
+
+        if (info && scheduleRowCount(prefix) >= limit) {
+            alert('Maksimal ' + limit + ' jadwal untuk paket ini. Hapus jadwal lain dulu kalau ingin menggantinya.');
             return;
         }
 
         addScheduleRow(prefix + '_schedule_rows');
+        updateScheduleHint(prefix);
     }
 
     // Saat paket berubah: isi kapasitas, siapkan jadwal per minggu, filter level sesuai program, isi otomatis level HSK
@@ -845,6 +857,9 @@ const MEETING_PLATFORMS = {
         document.getElementById('addKelasForm').addEventListener('submit', function (e) {
             const info = packageInfo('add');
 
+            // Private dikecualikan: batasnya dicek di server
+            if (document.getElementById('add_type_private').checked) return;
+
             if (info && scheduleRowCount('add') !== info.perWeek) {
                 e.preventDefault();
                 alert('Jadwal mingguan harus ' + info.perWeek + '\u00d7 per minggu sesuai paket (sekarang '
@@ -853,4 +868,4 @@ const MEETING_PLATFORMS = {
         });
     });
 </script>
-@endpush
+@endpush 

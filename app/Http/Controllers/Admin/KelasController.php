@@ -1145,7 +1145,12 @@ class KelasController extends Controller
             $perWeek = $this->meetingsPerWeek($package);
             $count   = count($schedules);
 
-            if ($count !== $perWeek) {
+            if ($isPrivate) {
+                // Private: jadwal bebas (boleh beberapa kali seminggu), asal tidak melebihi total pertemuan paket
+                if ($count > (int) $package->total_meetings) {
+                    $errors['schedules'] = "Jadwal private maksimal {$package->total_meetings} sesuai jumlah pertemuan paket.";
+                }
+            } elseif ($count !== $perWeek) {
                 $errors['schedules'] = "Paket ini {$package->total_meetings} pertemuan dalam {$package->duration_months} bulan, "
                     . "jadi jadwal mingguan harus {$perWeek} kali per minggu (sekarang {$count}).";
             }
