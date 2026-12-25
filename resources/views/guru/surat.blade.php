@@ -34,7 +34,7 @@
                     <span class="badge bg-warning text-dark ms-1">{{ $unreadCount }} belum dibaca</span>
                 @endif
             </h2>
-            <p class="text-muted mb-0">Surat pemberitahuan dari Kepala Kurikulum — libur, dinas, dan LoA.</p>
+            <p class="text-muted mb-0">Surat pemberitahuan dari Admin.</p>
         </div>
 
         @if ($unreadCount > 0)
@@ -96,7 +96,7 @@
                             <span class="badge rounded-pill {{ $badge[0] }}">{{ $badge[1] }}</span>
                             <small class="text-muted ms-1">
                                 {{ $letter->uploaded_at?->translatedFormat('l, d F Y H:i') }}
-                                · dari {{ $letter->uploader->username ?? 'Kurikulum' }}
+                                · dari {{ $letter->uploader->username ?? 'Admin' }}
                             </small>
                         </div>
 
@@ -138,7 +138,7 @@
                 @if ($status || $type)
                     Tidak ada surat yang cocok. <a href="{{ route('teacher.surat') }}">Lihat semua</a>
                 @else
-                    Belum ada surat dari Kurikulum.
+                    Belum ada surat untuk Anda.
                 @endif
             </div>
         @endforelse
