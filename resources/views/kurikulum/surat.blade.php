@@ -35,7 +35,7 @@
         if (str_starts_with($phone, '0')) {
             $phone = '62' . substr($phone, 1);
         }
-        $text = "Halo {$user->teacher->name}, ada surat \"{$letter->title}\" dari Kurikulum yang belum Anda buka. Mohon dicek di menu Surat. Terima kasih.";
+        $text = "Halo {$user->teacher->name}, ada surat \"{$letter->title}\" yang belum Anda buka. Mohon dicek di menu Surat. Terima kasih.";
 
         return 'https://wa.me/' . $phone . '?text=' . rawurlencode($text);
     };
@@ -47,7 +47,7 @@
     <div class="mb-4">
         <h2 class="fw-bold mb-1">Pemberitahuan Surat</h2>
         <p class="text-muted mb-0">
-            Upload file surat & tentukan penerima (semua guru atau guru tertentu). Anda bisa memantau siapa yang sudah membuka.
+            Surat dikirim oleh Admin. Di halaman ini Anda hanya dapat melihat surat dan memantau siapa yang sudah membuka.
         </p>
     </div>
 
@@ -103,88 +103,6 @@
                 <small class="text-uppercase text-secondary fw-bold">Jenis Surat</small>
                 <h5 class="fw-bold mt-2 mb-0">Libur / Dinas / LoA</h5>
             </div></div>
-        </div>
-    </div>
-
-    {{-- FORM SURAT BARU --}}
-    <div class="card border-0 shadow-sm mb-4">
-        <div class="card-body p-4">
-            <h3 class="fw-bold mb-4">Buat Surat Baru</h3>
-
-            @if ($teachersWithoutAccount > 0)
-                <div class="alert alert-warning py-2 small">
-                    {{ $teachersWithoutAccount }} guru aktif belum terhubung dengan akun login, jadi tidak muncul sebagai penerima.
-                </div>
-            @endif
-
-            <form action="{{ route('kurikulum.surat.store') }}" method="POST" enctype="multipart/form-data"
-                  onsubmit="return lockSubmit(this, 'Mengirim...')">
-                @csrf
-
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Jenis Surat</label>
-                    <select class="form-select" name="jenis_surat" required>
-                        <option value="">-- Pilih Jenis Surat --</option>
-                        @foreach ($letterTypes ?? [] as $lt)
-                            <option value="{{ $lt->code }}" @selected($editId === '' && old('jenis_surat') === $lt->code)>{{ $lt->name }}</option>
-                        @endforeach
-                    </select>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Penerima</label>
-                    <select class="form-select" name="penerima" id="penerima" required>
-                        <option value="SEMUA_GURU" @selected(old('penerima', 'SEMUA_GURU') === 'SEMUA_GURU')>Semua Guru ({{ $teachers->count() }} guru aktif)</option>
-                        <option value="GURU_TERTENTU" @selected(old('penerima') === 'GURU_TERTENTU')>Guru Tertentu</option>
-                    </select>
-                </div>
-
-                {{-- Pilih beberapa guru --}}
-                <div class="mb-3" id="teacherBox" style="display:none;">
-                    <label class="form-label fw-semibold">Pilih Guru</label>
-                    <div class="border rounded p-3">
-                        <div class="d-flex gap-2 mb-2">
-                            <input type="text" id="teacherSearch" class="form-control form-control-sm" placeholder="Cari nama guru...">
-                            <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" id="checkAll">Pilih semua</button>
-                            <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" id="uncheckAll">Kosongkan</button>
-                        </div>
-                        <div style="max-height:220px;overflow-y:auto" id="teacherList">
-                            @foreach ($teachers as $teacher)
-                                <label class="d-flex align-items-center gap-2 py-1 teacher-row" data-name="{{ strtolower($teacher->name) }}">
-                                    <input type="checkbox" name="teacher_ids[]" value="{{ $teacher->id }}" class="teacher-check"
-                                           @checked($editId === '' && in_array($teacher->id, (array) old('teacher_ids', [])))>
-                                    {{ $teacher->name }}
-                                </label>
-                            @endforeach
-                        </div>
-                    </div>
-                    <small class="text-muted"><span id="selectedCount">0</span> guru dipilih</small>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Judul Surat</label>
-                    <input type="text" class="form-control" name="judul" maxlength="255"
-                           value="{{ $editId === '' ? old('judul') : '' }}"
-                           placeholder="Contoh: Libur Nasional 17 Agustus 2026" required>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Isi Surat</label>
-                    <textarea class="form-control" rows="4" name="isi" maxlength="5000"
-                              placeholder="Tuliskan isi pemberitahuan di sini...">{{ $editId === '' ? old('isi') : '' }}</textarea>
-                    <small class="text-muted">Isi surat tampil langsung di halaman Surat guru.</small>
-                </div>
-
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Upload File Surat (PDF/Gambar)</label>
-                    <input type="file" class="form-control" name="file" accept=".pdf,.jpg,.jpeg,.png" required>
-                    <small class="text-muted">Format: PDF, JPG, JPEG, PNG. Maksimal 10 MB.</small>
-                </div>
-
-                <button type="submit" class="btn btn-success px-4">
-                    <i class="fa-solid fa-paper-plane me-2"></i> Kirim Surat
-                </button>
-            </form>
         </div>
     </div>
 
@@ -250,7 +168,7 @@
                             {{-- Status baca --}}
                             <div class="mt-3" style="max-width:420px">
                                 <div class="d-flex justify-content-between small mb-1">
-                                    <span>Dibaca <strong>{{ $read }}</strong> dari {{ $total }} guru</span>
+                                    <span>Dibaca <strong>{{ $read }}</strong> dari {{ $total }} penerima</span>
                                     <span>{{ $percent }}%</span>
                                 </div>
                                 <div class="progress" style="height:6px">
@@ -259,7 +177,7 @@
                             </div>
 
                             <details class="mt-2">
-                                <summary class="small text-primary" style="cursor:pointer">Lihat status baca per guru</summary>
+                                <summary class="small text-primary" style="cursor:pointer">Lihat status baca per penerima</summary>
                                 <ul class="list-unstyled small mt-2 mb-0">
                                     @foreach ($letter->recipients->sortBy(fn ($u) => $u->teacher->name ?? $u->username) as $u)
                                         <li class="py-1">
@@ -294,18 +212,6 @@
                                     </a>
                                 @endif
 
-                                <button type="button" class="btn btn-outline-warning btn-sm"
-                                        data-bs-toggle="modal" data-bs-target="#editLetter{{ $letter->id }}">
-                                    <i class="fa-solid fa-pen me-1"></i> Ubah
-                                </button>
-
-                                <form action="{{ route('kurikulum.surat.destroy', $letter) }}" method="POST"
-                                      onsubmit="return confirm('Yakin ingin menghapus surat ini? File juga akan dihapus dan hilang dari halaman guru.')">
-                                    @csrf @method('DELETE')
-                                    <button type="submit" class="btn btn-danger btn-sm">
-                                        <i class="fa-solid fa-trash me-1"></i> Hapus
-                                    </button>
-                                </form>
                             </div>
                         </div>
 
@@ -331,125 +237,6 @@
         </div>
     </div>
 
-    {{-- MODAL UBAH SURAT --}}
-    @foreach ($letters as $letter)
-        @php $useOld = $editId === (string) $letter->id; @endphp
-
-        <div class="modal fade" id="editLetter{{ $letter->id }}" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-lg">
-                <form action="{{ route('kurikulum.surat.update', $letter) }}" method="POST" enctype="multipart/form-data"
-                      class="modal-content" onsubmit="return lockSubmit(this, 'Menyimpan...')">
-                    @csrf @method('PUT')
-                    <input type="hidden" name="_edit_id" value="{{ $letter->id }}">
-
-                    <div class="modal-header">
-                        <div>
-                            <h5 class="modal-title">Ubah Surat</h5>
-                            <small class="text-muted">Penerima: {{ $letter->recipient_label }} (penerima tidak bisa diubah)</small>
-                        </div>
-                        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                    </div>
-
-                    <div class="modal-body">
-                        <div class="row">
-                            <div class="col-md-4 mb-3">
-                                <label class="form-label fw-semibold">Jenis Surat</label>
-                                <select name="jenis_surat" class="form-select" required>
-                                    @foreach ($letterTypes ?? [] as $lt)
-                                        <option value="{{ $lt->code }}" @selected(($useOld ? old('jenis_surat', $letter->document_type) : $letter->document_type) === $lt->code)>{{ $lt->name }}</option>
-                                    @endforeach
-                                </select>
-                            </div>
-                            <div class="col-md-8 mb-3">
-                                <label class="form-label fw-semibold">Judul Surat</label>
-                                <input type="text" name="judul" maxlength="255" required
-                                       class="form-control {{ $useOld && $errors->has('judul') ? 'is-invalid' : '' }}"
-                                       value="{{ $useOld ? old('judul', $letter->title) : $letter->title }}">
-                                @if ($useOld && $errors->has('judul'))
-                                    <div class="invalid-feedback">{{ $errors->first('judul') }}</div>
-                                @endif
-                            </div>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Isi Surat</label>
-                            <textarea name="isi" rows="4" maxlength="5000"
-                                      class="form-control">{{ $useOld ? old('isi', $letter->description) : $letter->description }}</textarea>
-                        </div>
-
-                        <div class="mb-1">
-                            <label class="form-label fw-semibold">Ganti File (opsional)</label>
-                            <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png"
-                                   class="form-control {{ $useOld && $errors->has('file') ? 'is-invalid' : '' }}">
-                            <small class="text-muted">
-                                File saat ini: {{ strtoupper($letter->file_extension) }} · {{ $letter->file_size_label }}.
-                                Jika file diganti, status baca semua guru direset agar mereka membuka versi terbaru.
-                            </small>
-                            @if ($useOld && $errors->has('file'))
-                                <div class="invalid-feedback d-block">{{ $errors->first('file') }}</div>
-                            @endif
-                        </div>
-                    </div>
-
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
-                        <button type="submit" class="btn btn-success">Simpan Perubahan</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-    @endforeach
-
 </div>
-
-<script>
-function lockSubmit(form, text) {
-    const btn = form.querySelector('button[type=submit]');
-    if (btn) { btn.disabled = true; btn.innerText = text; }
-    return true;
-}
-
-document.addEventListener('DOMContentLoaded', function () {
-    const penerima = document.getElementById('penerima');
-    const box      = document.getElementById('teacherBox');
-    const checks   = () => [...document.querySelectorAll('.teacher-check')];
-    const counter  = document.getElementById('selectedCount');
-
-    function updateCount() { counter.textContent = checks().filter(c => c.checked).length; }
-
-    function toggleBox() {
-        const specific = penerima.value === 'GURU_TERTENTU';
-        box.style.display = specific ? 'block' : 'none';
-        checks().forEach(c => c.disabled = !specific);
-        updateCount();
-    }
-
-    penerima.addEventListener('change', toggleBox);
-    document.addEventListener('change', e => { if (e.target.classList.contains('teacher-check')) updateCount(); });
-
-    document.getElementById('checkAll').addEventListener('click', () => {
-        document.querySelectorAll('.teacher-row').forEach(r => {
-            if (r.style.display !== 'none') r.querySelector('input').checked = true;
-        });
-        updateCount();
-    });
-    document.getElementById('uncheckAll').addEventListener('click', () => { checks().forEach(c => c.checked = false); updateCount(); });
-
-    document.getElementById('teacherSearch').addEventListener('input', function () {
-        const q = this.value.trim().toLowerCase();
-        document.querySelectorAll('.teacher-row').forEach(r => {
-            r.style.display = (!q || r.dataset.name.includes(q)) ? '' : 'none';
-        });
-    });
-
-    toggleBox();
-
-    @if ($editId !== '')
-        // Jika simpan perubahan gagal validasi, buka kembali modal yang sama
-        const el = document.getElementById('editLetter{{ (int) $editId }}');
-        if (el && window.bootstrap) { new bootstrap.Modal(el).show(); }
-    @endif
-});
-</script>
 
 @endsection

@@ -57,11 +57,29 @@ class SuratController extends Controller
         return (Str::slug($document->title) ?: 'surat-' . $document->id) . '.' . $document->file_extension;
     }
 
+    /**
+     * Surat untuk "Semua Guru" (visibility = Teacher) juga harus terlihat oleh
+     * guru yang akunnya baru dibuat/terhubung setelah surat dikirim.
+     */
+    private function syncBroadcastLetters(): void
+    {
+        $missing = Document::letters()
+            ->where('visibility', 'Teacher')
+            ->whereDoesntHave('recipients', fn ($q) => $q->where('users.id', Auth::id()))
+            ->get();
+
+        foreach ($missing as $letter) {
+            $letter->recipients()->syncWithoutDetaching([Auth::id()]);
+        }
+    }
+
     // ------------------------------------------------------------------ DAFTAR
 
     public function index(Request $request)
     {
         $this->guard();
+
+        $this->syncBroadcastLetters();
 
         $letterTypes  = LetterType::options();
         $allowedCodes = Document::letterTypeCodes();

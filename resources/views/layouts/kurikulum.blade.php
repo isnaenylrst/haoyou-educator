@@ -160,7 +160,7 @@
             ['Monitoring Belajar Mandiri', 'fa-chart-simple', '/kurikulum/belajar-mandiri', 'kurikulum/belajar-mandiri*'],
         ]],
         ['label' => 'Komunikasi', 'items' => [
-            // ['Pemberitahuan Surat', 'fa-envelope', '/kurikulum/surat', ['kurikulum/surat', 'kurikulum/surat/*']],
+            ['Pemberitahuan Surat', 'fa-envelope', '/kurikulum/surat', ['kurikulum/surat', 'kurikulum/surat/*']],
             ['Surat Masuk', 'fa-inbox', '/kurikulum/surat-masuk', 'kurikulum/surat-masuk*'],
         ]],
         ['label' => 'Akun', 'items' => [

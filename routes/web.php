@@ -454,13 +454,10 @@ Route::middleware(['auth', 'role:Curriculum'])
         Route::get('/materi/{material}/preview', [MaterialController::class, 'preview'])
             ->name('materi.preview');
 
-        // Pemberitahuan Surat
+        // Pemberitahuan Surat (Kurikulum hanya melihat; kirim/ubah/hapus lewat Admin)
         Route::get('/surat', [LetterController::class, 'index'])->name('surat');
-        Route::post('/surat', [LetterController::class, 'store'])->name('surat.store');
-        Route::put('/surat/{document}', [LetterController::class, 'update'])->name('surat.update');
         Route::get('/surat/{document}/berkas', [LetterController::class, 'file'])->name('surat.file');
         Route::get('/surat/{document}/download', [LetterController::class, 'download'])->name('surat.download');
-        Route::delete('/surat/{document}', [LetterController::class, 'destroy'])->name('surat.destroy');
 
         // Monitoring Guru
         Route::get('/monitoring', [MonitoringController::class, 'index'])
