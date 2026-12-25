@@ -338,7 +338,7 @@ class AttendanceController extends Controller
             'end_time'              => ['required', 'date_format:H:i', 'after:start_time'],
             'course_type'           => ['nullable', 'string', 'max:100'],
             'course_level'          => ['nullable', 'string', 'max:100'],
-            'location'              => ['required', 'string', 'in:Di Haoyou,Visit ke rumah, Online'],
+            'location'              => ['required', 'string', 'in:Di Haoyou,Visit ke rumah,Online'],
             'class_running'         => ['required', 'in:Berjalan,Tidak Berjalan'],
             'focus_materials'       => [$req, 'array'],
             'focus_materials.*'     => ['string', 'max:100'],
