@@ -20,8 +20,7 @@ class RetentionService
      * Enrollment yang kelasnya berakhir di rentang [$start, $end], lengkap dengan status lanjutannya.
      * Atribut tambahan di tiap enrollment:
      *   continuation     paid | unpaid | expired | none
-     *     paid     = enrollment lanjutan dibuat sebelum expired mulai DAN sudah bayar (dihitung lanjut)
-     *     unpaid   = sudah daftar lanjut (<= 1 bulan) tapi belum bayar, batas 1 bulan belum lewat
+     *     paid     = enrollment lanjutan dibuat sebelum expired mulai (dihitung lanjut)
      *     expired  = lewat 1 bulan setelah kelas berakhir tanpa lanjut+bayar tepat waktu
      *                (termasuk yang daftar lagi setelah lewat 1 bulan) -> TIDAK dihitung lanjut
      *     none     = belum lanjut, tapi batas 1 bulan belum lewat
@@ -40,7 +39,13 @@ class RetentionService
 
         $rows = ClassEnrollment::query()
             ->whereIn('status', ['Active', 'Completed'])
-            ->whereHas('class', fn ($q) => $q->whereBetween('end_date', [$from, $to]))
+            ->where(function ($q) use ($from, $to) {
+                $q->whereHas('class', fn ($c) => $c->whereBetween('end_date', [$from, $to]))
+                    // riwayat tanpa kelas (mis. hasil impor Excel)
+                    ->orWhere(fn ($h) => $h->whereNull('class_id')
+                        ->where('status', 'Completed')
+                        ->whereBetween('last_class_date', [$from->toDateString(), $to->toDateString()]));
+            })
             ->with(['class.teacher', 'student', 'programPackage', 'privatePackage'])
             ->get();
 
@@ -63,6 +68,12 @@ class RetentionService
 
         $later = $laterAll->groupBy('student_id');
 
+        // Satu paket = siswa sama dan tanggal daftar sama (mis. MB + MM)
+        $samePurchase = fn ($a, $b) => $a->enrollment_date && $b->enrollment_date
+            && Carbon::parse($a->enrollment_date)->isSameDay(Carbon::parse($b->enrollment_date));
+
+        $expiry = app(EnrollmentExpiryService::class);
+
         // total & tanggal pembayaran pertama per enrollment (hanya yang amount_paid > 0)
         $payRows = Payment::query()
             ->whereIn('enrollment_id', $laterAll->pluck('id'))
@@ -75,17 +86,32 @@ class RetentionService
         $paidDates  = $payRows->pluck('first_date', 'enrollment_id');
 
         $today  = today();
-        $expiry = app(EnrollmentExpiryService::class);
 
-        return $rows->each(function ($e) use ($later, $paidTotals, $paidDates, $today, $expiry) {
+        // follow up terakhir per siswa (sama seperti di halaman Siswa)
+        $studentOf = $laterAll->pluck('student_id', 'id');
+        $followUps = EnrollmentFollowUp::whereIn('enrollment_id', $laterAll->pluck('id'))
+            ->orderBy('id')
+            ->get()
+            ->keyBy(fn ($f) => $studentOf[$f->enrollment_id])
+            ->map(fn ($f) => $f->status);
+
+        return $rows->each(function ($e) use ($later, $paidTotals, $paidDates, $today, $expiry, $samePurchase, $followUps) {
+            $e->follow_up = $followUps[$e->student_id] ?? 'Belum Dihubungi';
+
             // batas lanjut = sehari sebelum expired mulai (aturan reguler/private ada di EnrollmentExpiryService)
             $deadline = $expiry->continuationDeadline($e)
-                ?? Carbon::parse($e->class->end_date)->addMonthNoOverflow()->startOfDay();
+                ?? $expiry->lastClassDate($e)->addMonthNoOverflow();
             $lapsed   = $today->gt($deadline);
             $e->deadline = $deadline;
 
             $next = ($later[$e->student_id] ?? collect())
                 ->filter(fn ($n) => $n->id > $e->id
+                    // teman sepaket bukan lanjutan
+                    && ! $samePurchase($e, $n)
+                    // MM hanya dilanjutkan MM, MB hanya oleh MB
+                    && $this->sameSkill($e, $n)
+                    // riwayat impor: urutan id belum tentu urutan waktu
+                    && ($e->class_id || ! $e->enrollment_date || $n->enrollment_date?->gte($e->enrollment_date))
                     // program tambahan (diikuti bersamaan) bukan kelanjutan program ini
                     && ! $n->is_additional_program
                     && (is_null($n->class_id) || (int) $n->class_id !== (int) $e->class_id))
@@ -97,12 +123,10 @@ class RetentionService
 
             $paidNext = $inWindow->first(fn ($n) => ($paidTotals[$n->id] ?? 0) > 0);
 
-            if ($paidNext) {
+            // sudah ada enrollment lanjutan dalam batas waktu = lanjut
+            if ($inWindow->isNotEmpty()) {
                 $state = 'paid';
-                $shown = $paidNext;
-            } elseif ($inWindow->isNotEmpty()) {
-                $state = $lapsed ? 'expired' : 'unpaid';
-                $shown = $inWindow->first();
+                $shown = $paidNext ?? $inWindow->first();
             } else {
                 $state = $lapsed ? 'expired' : 'none';
                 $shown = $next->first(); // bisa daftar lagi setelah lewat batas (tetap tidak dihitung)
@@ -110,8 +134,8 @@ class RetentionService
 
             $e->continuation     = $state;
             $e->next_enrollment  = $shown;
-            $e->paid_total       = ($state === 'paid' && $paidNext) ? (float) $paidTotals[$paidNext->id] : 0;
-            $e->paid_date        = ($state === 'paid' && $paidNext) ? ($paidDates[$paidNext->id] ?? null) : null;
+            $e->paid_total       = $paidNext ? (float) $paidTotals[$paidNext->id] : 0;
+            $e->paid_date        = $paidNext ? ($paidDates[$paidNext->id] ?? null) : null;
             $e->continued        = $state === 'paid';
             $e->awaiting_payment = $state === 'unpaid';
             $e->expired          = $state === 'expired';
@@ -189,10 +213,11 @@ class RetentionService
                 'name'         => $e->student->name ?? '-',
                 'teacher'      => $teachers[$e->class->teacher_id ?? 0] ?? null,
                 'state'        => $e->continuation,
+                'follow_up'    => $e->follow_up,
                 'prev_program' => $this->programLabel($e),
                 'prev_class'   => $e->class->class_name ?? null,
                 'prev_start'   => $this->date($e->class->start_date ?? null),
-                'prev_end'     => $this->date($e->class->end_date ?? null),
+                'prev_end'     => $this->date($e->class->end_date ?? $e->last_class_date),
                 'next_program' => $next ? $this->programLabel($next) : null,
                 'next_class'   => $next?->class?->class_name,
                 'next_date'    => $this->date($next?->enrollment_date),
@@ -252,16 +277,16 @@ class RetentionService
 
     private function perClass(Collection $rows): Collection
     {
-        return $rows->groupBy('class_id')->map(function ($group) {
+        return $rows->groupBy(fn ($e) => $e->class_id ?? 'x' . $e->last_class_date?->toDateString())->map(function ($group) {
             $class = $group->first()->class;
             $done  = $group->count();
             $cont  = $group->where('continued', true)->count();
 
             return [
-                'class_id'       => (int) $class->id,
-                'class_name'     => $class->class_name ?? ('Kelas #' . $class->id),
-                'teacher_name'   => $class->teacher?->name ?? 'Belum ada guru',
-                'end_date'       => $class->end_date,
+                'class_id'       => (int) ($class->id ?? 0),
+                'class_name'     => $class ? ($class->class_name ?? 'Kelas #' . $class->id) : 'Tanpa kelas (riwayat)',
+                'teacher_name'   => $class?->teacher?->name ?? 'Belum ada guru',
+                'end_date'       => $class->end_date ?? $group->first()->last_class_date,
                 'selesai'        => $done,
                 'lanjut'         => $cont,
                 'menunggu_bayar' => $group->where('awaiting_payment', true)->count(),
@@ -280,16 +305,9 @@ class RetentionService
     {
         $rows = $this->finishedEnrollments($start, $end, $teacherId);
 
-        // status follow up terakhir yang dicatat admin di halaman Siswa (hanya info tambahan)
-        $followUps = $rows->isEmpty()
-            ? collect()
-            : EnrollmentFollowUp::whereIn('enrollment_id', $rows->pluck('id'))
-                ->orderBy('id')
-                ->pluck('status', 'enrollment_id');
-
         $order = ['paid' => 0, 'unpaid' => 1, 'none' => 2, 'expired' => 3];
 
-        $classes = $rows->groupBy('class_id')->map(function ($group) use ($followUps, $order) {
+        $classes = $rows->groupBy(fn ($e) => $e->class_id ?? 'x' . $e->last_class_date?->toDateString())->map(function ($group) use ($order) {
             $class = $group->first()->class;
 
             $students = $group
@@ -299,7 +317,8 @@ class RetentionService
                     'next_label'  => $this->nextLabel($e->next_enrollment),
                     'next_status' => $e->next_enrollment->status ?? null,
                     'paid_total'  => $e->paid_total,
-                    'follow_up'   => $followUps[$e->id] ?? null,
+                    'follow_up'   => $e->follow_up,
+                    'program'     => $this->programLabel($e),
                 ])
                 ->sortBy(fn ($s) => $order[$s['state']] . '|' . $s['name'])
                 ->values();
@@ -308,9 +327,9 @@ class RetentionService
             $paid = $students->where('state', 'paid')->count();
 
             return [
-                'id'             => $class->id,
-                'name'           => $class->class_name ?? ('Kelas #' . $class->id),
-                'end_date'       => $class->end_date,
+                'id'             => $class->id ?? 0,
+                'name'           => $class ? ($class->class_name ?? 'Kelas #' . $class->id) : 'Tanpa kelas (riwayat)',
+                'end_date'       => $class->end_date ?? $group->first()->last_class_date,
                 'selesai'        => $done,
                 'lanjut'         => $paid,
                 'menunggu_bayar' => $students->where('state', 'unpaid')->count(),
@@ -343,6 +362,27 @@ class RetentionService
             ?? $e->privatePackage?->package_name
             ?? $e->class?->class_name
             ?? '-';
+    }
+
+    /** MM / MB dibaca dari nama paket; null untuk paket lain */
+    private function skill(ClassEnrollment $e): ?string
+    {
+        $name = $this->programLabel($e);
+
+        if (preg_match('/\bMM\b|Membaca\s+Menulis/i', $name)) {
+            return 'MM';
+        }
+
+        return preg_match('/\bMB\b|Mendengar\s+Berbicara/i', $name) ? 'MB' : null;
+    }
+
+    /** Paket tanpa penanda MM/MB dianggap bisa melanjutkan keduanya */
+    private function sameSkill(ClassEnrollment $a, ClassEnrollment $b): bool
+    {
+        $x = $this->skill($a);
+        $y = $this->skill($b);
+
+        return ! $x || ! $y || $x === $y;
     }
 
     private function date($value): ?Carbon

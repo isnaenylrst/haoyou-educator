@@ -30,7 +30,7 @@
             <div class="eyebrow">Lainnya</div>
             <h1>Retention Rate</h1>
             <p>
-                Pantau persentase kelanjutan dan pembayaran siswa pada rentang tanggal tertentu serta performa guru berdasarkan retensi siswa dan beban mengajar.
+                Pantau persentase kelanjutan siswa pada rentang tanggal tertentu serta performa guru berdasarkan retensi siswa dan beban mengajar.
             </p>
         </div>
     </div>
@@ -53,10 +53,7 @@
             </div>
             <div class="stat-value">{{ $summary['lanjut'] }}</div>
             <div class="stat-note">
-                Sudah bayar
-                @if (($summary['menunggu_bayar'] ?? 0) > 0)
-                    · {{ $summary['menunggu_bayar'] }} menunggu pembayaran
-                @endif
+                Sudah daftar lanjut
                 @if (($summary['expired'] ?? 0) > 0)
                     · {{ $summary['expired'] }} expired
                 @endif
@@ -119,7 +116,7 @@
     <div class="card">
         <div class="card-title">Tren Retention - {{ $periodLabel }}</div>
         <div class="card-desc">
-            Siswa dihitung lanjut jika membayar program berikutnya maksimal 1 bulan setelah kelas berakhir.
+            Siswa dihitung lanjut jika mendaftar program berikutnya maksimal 1 bulan setelah kelas berakhir.
         </div>
 
         <table>
@@ -128,7 +125,6 @@
                     <th>Bulan</th>
                     <th style="text-align: center; vertical-align: middle;">Siswa Selesai</th>
                     <th style="text-align: center; vertical-align: middle;">Siswa Lanjut</th>
-                    <th style="text-align: center; vertical-align: middle;">Menunggu Bayar</th>
                     <th style="text-align: center; vertical-align: middle;">Belum Lanjut</th>
                     <th style="text-align: center; vertical-align: middle;">Expired</th>
                     <th style="width:28%;">Retention Rate</th>
@@ -141,13 +137,6 @@
                         <td>{{ $row['label'] }}</td>
                         <td style="text-align: center; vertical-align: middle;">{{ $row['selesai'] }}</td>
                         <td style="text-align: center; vertical-align: middle;">{{ $row['lanjut'] }}</td>
-                        <td style="text-align: center; vertical-align: middle;">
-                            @if (($row['menunggu_bayar'] ?? 0) > 0)
-                                <span class="pay-wait">{{ $row['menunggu_bayar'] }}</span>
-                            @else
-                                <span style="color:#bbb;">-</span>
-                            @endif
-                        </td>
                         <td style="text-align: center; vertical-align: middle;">
                             @if (($row['belum_lanjut'] ?? 0) > 0)
                                 {{ $row['belum_lanjut'] }}
@@ -194,7 +183,6 @@
                     <td>Total periode</td>
                     <td style="text-align: center; vertical-align: middle;">{{ $summary['selesai'] }}</td>
                     <td style="text-align: center; vertical-align: middle;">{{ $summary['lanjut'] }}</td>
-                    <td style="text-align: center; vertical-align: middle;">{{ $summary['menunggu_bayar'] ?? 0 }}</td>
                     <td style="text-align: center; vertical-align: middle;">{{ $summary['belum_lanjut'] ?? 0 }}</td>
                     <td style="text-align: center; vertical-align: middle;">{{ $summary['expired'] ?? 0 }}</td>
                     <td>
@@ -266,9 +254,6 @@
 
                         <td style="text-align: center; vertical-align: middle;">
                             {{ $t['lanjut'] }}
-                            @if (($t['menunggu_bayar'] ?? 0) > 0)
-                                <div class="pay-wait">+{{ $t['menunggu_bayar'] }} menunggu bayar</div>
-                            @endif
                             @if (($t['expired'] ?? 0) > 0)
                                 <div class="expired-note">{{ $t['expired'] }} expired</div>
                             @endif

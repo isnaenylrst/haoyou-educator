@@ -16,12 +16,63 @@
         .sub { font-size:12px; color:#6b7280; margin-top:2px; }
         .date-sub { font-size:12px; color:#6b7280; margin-top:2px; }
         tfoot td { padding: 14px 20px; }
+        .rt-filter { display:grid; grid-template-columns:2fr 1.5fr 1fr; gap:10px; padding:0 20px 14px; }
+        .rt-filter > * { width:100%; min-width:0; max-width:none; box-sizing:border-box; }
+        @media (max-width:768px) { .rt-filter { grid-template-columns:1fr; } }
+        .st-badge { display:inline-flex; align-items:center; gap:6px; font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px; white-space:nowrap; }
+        .st-badge::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+        .st-green { background:#dcfce7; color:#166534; }
+        .st-gray  { background:#f3f4f6; color:#4b5563; }
+        .st-blue  { background:#dbeafe; color:#1d4ed8; }
+        .st-amber { background:#fef3c7; color:#92400e; }
+        .st-purple{ background:#f3e8ff; color:#7e22ce; }
+        .st-pink  { background:#fce7f3; color:#be185d; }
+        .st-teal  { background:#ccfbf1; color:#0f766e; }
+        .st-orange{ background:#ffedd5; color:#c2410c; }
+        .st-red   { background:#fee2e2; color:#991b1b; }
+        .rt-cards {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+
+        .rt-cards .stat-card {
+            text-decoration: none;
+            color: inherit;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .rt-cards .stat-card:hover,
+        .rt-cards .stat-card:focus,
+        .rt-cards .stat-card:visited,
+        .rt-cards .stat-card.active {
+            text-decoration: none;
+            color: inherit;
+        }
+
+        .rt-cards .stat-card.active {
+            /* box-shadow: 0 0 0 2px #eab308, 0 8px 20px rgba(234, 179, 8, 0.18); */
+            transform: scale(1.03);
+            z-index: 1;
+        }
+        @media (max-width:768px) { .rt-cards { grid-template-columns:repeat(2, 1fr); } }
+        .rt-filter { padding-top:18px; }
     </style>
 @endpush
 
 @section('content')
 
     @php
+        // Warna mengikuti urutan status di halaman Template Follow Up
+        $palette = ['blue', 'amber', 'purple', 'pink', 'teal', 'orange', 'red'];
+        $names = collect(\App\Models\FollowUpStatus::names('siswa'))
+            ->reject(fn ($n) => $n === 'Belum Dihubungi')->values();
+        $colorOf = function ($st) use ($palette, $names) {
+            if ($st['state'] === 'paid') return 'green';
+            $i = $names->search($st['follow_up']);
+            return $i === false ? 'gray' : $palette[$i % count($palette)];
+        };
         $rupiah = fn ($n) => 'Rp ' . number_format($n, 0, ',', '.');
         // Nama kelas tanpa nomor urut di belakang (mis. "... #38")
         $cleanClass = fn ($n) => trim(preg_replace('/\s*#\d+\s*$/u', '', (string) $n));
@@ -29,8 +80,7 @@
 
         $tabs = [
             null      => ['Semua',                'all'],
-            'paid'    => ['Lanjut & sudah bayar', 'paid'],
-            'unpaid'  => ['Belum bayar',          'unpaid'],
+            'paid'    => ['Lanjut',               'paid'],
             'none'    => ['Belum lanjut',         'none'],
             'expired' => ['Expired',              'expired'],
         ];
@@ -47,14 +97,38 @@
         </div>
     </div>
 
+    <div class="rt-cards">
+        @foreach ($tabs as $key => [$label, $countKey])
+            <a href="{{ route('admin.retention.students', $query + ($key ? ['status' => $key] : [])) }}"
+               class="stat-card {{ ['all' => 'c-blue', 'paid' => 'c-green', 'none' => 'c-yellow', 'expired' => 'c-red'][$countKey] }} {{ ($state ?? '') === (string) $key ? 'active' : '' }}">
+                <div class="stat-top"><span class="stat-label">{{ $label }}</span></div>
+                <div class="stat-value">{{ $counts[$countKey] }}</div>
+            </a>
+        @endforeach
+    </div>
+
     <div class="card">
-        <div class="tabs">
-            @foreach ($tabs as $key => [$label, $countKey])
-                <a href="{{ route('admin.retention.students', $query + ($key ? ['status' => $key] : [])) }}"
-                   class="tab {{ ($state ?? null) === $key ? 'active' : '' }}">
-                    {{ $label }}<span class="count">{{ $counts[$countKey] }}</span>
-                </a>
-            @endforeach
+
+        @php
+            $all = collect($students);
+            $programs = $all->pluck('prev_program')->filter()->unique()->sort();
+            $statuses = $all->map(fn ($s) => $s['state'] === 'paid' ? 'Lanjut' : $s['follow_up'])->unique()->sort();
+        @endphp
+        <div class="rt-filter">
+            <input type="search" id="rtSearch" class="select-chip" placeholder="Cari nama siswa...">
+            <select id="rtProgram" class="select-chip">
+                <option value="">Semua program</option>
+                @foreach ($programs as $p)
+                    <option value="{{ $p }}">{{ $p }}</option>
+                @endforeach
+            </select>
+            <select id="rtStatus" class="select-chip">
+                <option value="">Semua status</option>
+                @foreach ($statuses as $v)
+                    <option value="{{ $v }}">{{ $v }}</option>
+                @endforeach
+                <option value="__expired">Expired</option>
+            </select>
         </div>
 
         <table>
@@ -75,13 +149,14 @@
                         $nextClass = $st['next_class'] ? $cleanClass($st['next_class']) : null;
 
                         [$badge, $label] = match ($st['state']) {
-                            'paid'    => ['badge-completed', 'Lanjut & sudah bayar'],
-                            'unpaid'  => ['badge-pending',   'Minat lanjut, belum bayar'],
-                            'expired' => ['badge-cancelled', 'Expired (> 1 bulan)'],
-                            default   => ['badge-cancelled', 'Belum lanjut (< 1 bulan)'],
+                            'paid'    => ['badge-completed', 'Lanjut'],
+                            'expired' => ['badge-cancelled', $st['follow_up']],
+                            default   => ['badge-pending',   $st['follow_up']],
                         };
                     @endphp
-                    <tr>
+                    <tr class="rt-row" data-name="{{ $st['name'] }}" data-program="{{ $st['prev_program'] }}"
+                        data-status="{{ $st['state'] === 'paid' ? 'Lanjut' : $st['follow_up'] }}"
+                        data-expired="{{ $st['state'] === 'expired' ? 1 : 0 }}">
                         <td style="text-align:center;"><span class="muted">{{ $i + 1 }}</span></td>
 
                         <td>
@@ -132,10 +207,10 @@
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">
-                            <span class="badge {{ $badge }}">
-                                <span class="badge-dot"></span>
-                                {{ $label }}
-                            </span>
+                            <span class="st-badge st-{{ $colorOf($st) }}">{{ $label }}</span>
+                            @if ($st['state'] === 'expired')
+                                <div class="date-sub">Expired</div>
+                            @endif
                         </td>
 
                         <td style="text-align: center; vertical-align: middle;">
@@ -159,9 +234,50 @@
             </tbody>
         </table>
 
+
+    <div id="rtNone" style="display:none;text-align:center;padding:30px;color:#888;">Tidak ada siswa yang cocok.</div>
+
+    <script>
+        (() => {
+            const q = document.getElementById('rtSearch');
+            const program = document.getElementById('rtProgram');
+            const status = document.getElementById('rtStatus');
+
+            function apply() {
+                const text = q.value.trim().toLowerCase();
+                let shown = 0;
+
+                document.querySelectorAll('tr.rt-row').forEach(row => {
+                    const d = row.dataset;
+                    const ok = d.name.toLowerCase().includes(text)
+                        && (!program.value || d.program === program.value)
+                        && (!status.value
+                            || (status.value === '__expired' ? d.expired === '1' : d.status === status.value));
+                    row.style.display = ok ? '' : 'none';
+                    if (ok) shown++;
+                });
+
+                // sembunyikan kartu kelas yang tidak punya baris cocok
+                document.querySelectorAll('.rt-class').forEach(card => {
+                    card.style.display = [...card.querySelectorAll('tr.rt-row')]
+                        .some(r => r.style.display !== 'none') ? '' : 'none';
+                });
+
+                const count = document.getElementById('rtCount');
+                if (count) count.textContent = shown;
+                document.getElementById('rtNone').style.display =
+                    shown || !document.querySelector('tr.rt-row') ? 'none' : '';
+            }
+
+            q.addEventListener('input', apply);
+            program.addEventListener('change', apply);
+            status.addEventListener('change', apply);
+        })();
+    </script>
+
         <div class="table-footer">
             <span class="table-footer-info">
-                Menampilkan <strong>{{ $students->count() }}</strong> siswa
+                Menampilkan <strong id="rtCount">{{ $students->count() }}</strong> siswa
                 dengan kelas berakhir pada <strong>{{ $periodLabel }}</strong>
             </span>
         </div>
