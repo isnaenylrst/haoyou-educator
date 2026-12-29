@@ -1160,7 +1160,12 @@
             if (!message) { alert('Pesan masih kosong.'); return; }
             if (/\{[a-z_]+\}/.test(message) && !confirm('Masih ada placeholder yang belum diisi. Tetap kirim?')) return;
 
-            window.open('https://wa.me/' + number + '?text=' + encodeURIComponent(message), '_blank', 'noopener');
+            const query = 'phone=' + number + '&text=' + encodeURIComponent(message);
+            const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+            const url = (isMobile ? 'https://api.whatsapp.com/send?' : 'https://web.whatsapp.com/send?') + query;
+
+            // nama tab tetap (bukan _blank) supaya tab yang sama dipakai lagi
+            window.open(url, 'waFollowUp');
         }
 
         function closeFollowUpModal() {

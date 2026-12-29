@@ -353,12 +353,39 @@ class SiswaController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'status' => ['required', 'in:Active,Inactive,Graduated'],
+            'phone'  => ['nullable', 'string', 'max:20', 'regex:/^\+?[0-9\s\-]{8,20}$/'],
+            'birth_date' => ['nullable', 'date', 'before:today', 'after:1900-01-01'],
+            'gender'     => ['nullable', 'in:Male,Female'],
+        ], [
+            'phone.regex' => 'No. Telp hanya boleh berisi angka, spasi, tanda - atau + di depan.',
         ]);
 
         $siswa->update([
             'name' => $validated['name'],
             'status' => $validated['status'],
         ]);
+
+        // No. Telp, tanggal lahir, dan gender tersimpan di data diri (tabel candidate_students)
+        $dataDiri = array_filter([
+            'phone'      => $validated['phone'] ?? null,
+            'birth_date' => $validated['birth_date'] ?? null,
+            'gender'     => $validated['gender'] ?? null,
+        ]);
+
+        if ($siswa->candidateStudent) {
+            $siswa->candidateStudent->fill($dataDiri)->save();
+        } elseif ($dataDiri) {
+            // belum punya data diri: buat baru, lalu hubungkan ke siswa
+            if (count($dataDiri) < 3) {
+                return back()->withInput()
+                    ->with('error', 'Untuk mengisi data diri pertama kali, lengkapi Gender, Tanggal Lahir, dan No. Telp.');
+            }
+
+            DB::transaction(function () use ($siswa, $dataDiri) {
+                $candidate = \App\Models\CandidateStudent::create($dataDiri + ['name' => $siswa->name]);
+                $siswa->candidateStudent()->associate($candidate)->save();
+            });
+        }
 
         // Dari halaman Detail & Edit: tetap di halaman itu setelah menyimpan
         $redirect = $request->input('_from') === 'detail'
