@@ -71,10 +71,32 @@
                     <label for="name">Nama Siswa *</label>
                     <input type="text" name="name" id="name" value="{{ old('name', $siswa->name) }}" required>
                 </div>
+
+                <div class="form-field">
+                    <label>Tanggal Bergabung</label>
+                    <input type="date" value="{{ optional($siswa->join_date)->format('Y-m-d') }}" disabled>
+                </div> 
                 
                 <div class="form-field">
-                    <label>Usia</label>
-                    <div class="sd-info">{{ $siswa->age ? $siswa->age . ' Tahun' : '-' }}</div>
+                    <label for="gender">Gender *</label>
+                    <select name="gender" id="gender">
+                        <option value="">Pilih gender</option>
+                        @foreach (['Male' => 'Laki-laki', 'Female' => 'Perempuan'] as $value => $label)
+                            <option value="{{ $value }}" @selected(old('gender', $siswa->candidateStudent?->gender) === $value)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </div>  
+                
+                <div class="form-field">
+                    <label for="phone">No. Telp *</label>
+                    <input type="text" name="phone" id="phone" inputmode="tel"
+                           value="{{ old('phone', $phone === '-' ? '' : $phone) }}" placeholder="08xxxxxxxxxx">
+                </div>
+                
+                <div class="form-field">
+                    <label for="birth_date">Tanggal Lahir *</label>
+                    <input type="date" name="birth_date" id="birth_date" max="{{ now()->toDateString() }}"
+                           value="{{ old('birth_date', $siswa->candidateStudent?->birth_date ? \Carbon\Carbon::parse($siswa->candidateStudent->birth_date)->format('Y-m-d') : '') }}">
                 </div>
 
                 <div class="form-field">
@@ -87,22 +109,18 @@
                 </div>
 
                 <div class="form-field">
-                    <label>No. Telp</label>
-                    <div class="sd-info">{{ $phone }}</div>
-                </div>
-
-                <div class="form-field">
-                    <label>Tanggal Bergabung</label>
-                    <input type="date" value="{{ optional($siswa->join_date)->format('Y-m-d') }}" disabled>
+                    <label>Usia</label>
+                    <input type="text" disabled
+                        value="{{ $siswa->age !== null ? $siswa->age . ' Tahun' : '-' }}">
                     <small>
                         <i class="fa-solid fa-circle-info"></i>
-                        Otomatis tercatat dari tanggal pembayaran pertama pada program yang sedang diikuti.
+                        Otomatis dihitung dari tanggal lahir.
                     </small>
                 </div>
 
                 <div class="form-field">
                     <label>Total Poin</label>
-                    <div class="sd-info">{{ $siswa->points ?? 0 }}</div>
+                    <input type="text" disabled value="{{ $siswa->points ?? 0 }}">
                     <small>
                         <i class="fa-solid fa-circle-info"></i>
                         Bertambah otomatis dari form "Beri Poin" di bawah atau dari jurnal guru, atau menu Poin Siswa.
@@ -141,43 +159,6 @@
             <button type="submit" class="btn btn-primary">
                 <i class="fa-solid fa-check"></i>
                 Simpan Perubahan
-            </button>
-        </div>
-    </form>
-
-    {{-- ===== Akun Login Siswa ===== --}}
-    <form method="POST" action="{{ route('admin.siswa.account', $siswa) }}" class="sd-card" autocomplete="off">
-        @csrf
-        @method('PUT')
-
-        <div class="form-section" style="margin-bottom:0;">
-            <div class="form-section-title"><i class="fa-solid fa-key"></i> Akun Login</div>
-
-            <div class="form-grid">
-                <div class="form-field full">
-                    <label>Username *</label>
-                    <input type="text" name="username" value="{{ old('username', $siswa->user?->username) }}" required>
-                </div>
-                <div class="form-field full">
-                    <label>{{ $siswa->user ? 'Password Baru (kosongkan jika tidak diganti)' : 'Password *' }}</label>
-                    <div style="position:relative;">
-                        <input type="password" name="password" minlength="8" autocomplete="new-password"
-                               style="width:100%;padding-right:44px;" @required(! $siswa->user)>
-                        <button type="button" aria-label="Tampilkan password"
-                                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:#6b7280;"
-                                onclick="const i = this.previousElementSibling, show = i.type === 'password';
-                                         i.type = show ? 'text' : 'password';
-                                         this.firstElementChild.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';">
-                            <i class="fa-regular fa-eye"></i>
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="sd-actions">
-            <button type="submit" class="btn btn-primary">
-                <i class="fa-solid fa-check"></i> Simpan Akun
             </button>
         </div>
     </form>
@@ -257,6 +238,43 @@
             <div style="margin-top:12px;">{{ $pointLogs->links() }}</div>
         </div>
     </div>
+
+    {{-- ===== Akun Login Siswa ===== --}}
+    <form method="POST" action="{{ route('admin.siswa.account', $siswa) }}" class="sd-card" autocomplete="off">
+        @csrf
+        @method('PUT')
+
+        <div class="form-section" style="margin-bottom:0;">
+            <div class="form-section-title"><i class="fa-solid fa-key"></i> Akun Login</div>
+
+            <div class="form-grid">
+                <div class="form-field">
+                    <label>Username *</label>
+                    <input type="text" name="username" value="{{ old('username', $siswa->user?->username) }}" required>
+                </div>
+                <div class="form-field">
+                    <label>{{ $siswa->user ? 'Password Baru (kosongkan jika tidak diganti)' : 'Password *' }}</label>
+                    <div style="position:relative;">
+                        <input type="password" name="password" minlength="8" autocomplete="new-password"
+                               style="width:100%;padding-right:44px;" @required(! $siswa->user)>
+                        <button type="button" aria-label="Tampilkan password"
+                                style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:#6b7280;"
+                                onclick="const i = this.previousElementSibling, show = i.type === 'password';
+                                         i.type = show ? 'text' : 'password';
+                                         this.firstElementChild.className = show ? 'fa-regular fa-eye-slash' : 'fa-regular fa-eye';">
+                            <i class="fa-regular fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="sd-actions">
+            <button type="submit" class="btn btn-primary">
+                <i class="fa-solid fa-check"></i> Simpan Akun
+            </button>
+        </div>
+    </form>
 
     @include('admin.siswa.partials.program-expiry', ['programs' => $programs])
 
