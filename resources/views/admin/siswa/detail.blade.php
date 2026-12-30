@@ -482,6 +482,8 @@
                     </thead>
                     <tbody>
                         @forelse ($siswa->progressReports as $r)
+                            {{-- File hanya dibuka setelah di-ACC; selain itu tampil sebagai Draft --}}
+                            @php $isApproved = strtolower((string) $r->status) === 'approved'; @endphp
                             <tr>
                                 <td>
                                     {{ $r->report_type ?? '-' }}
@@ -490,13 +492,13 @@
                                     {{ $r->report_period ?? '-' }}
                                 </td>
                                 <td style="text-align: center; vertical-align: middle;">
-                                    {{ $r->status ?? '-' }}
+                                    {{ $isApproved ? $r->status : 'Draft' }}
                                 </td>
                                 <td style="text-align: center; vertical-align: middle;">
                                     {{ optional($r->uploaded_at)->format('d M Y') ?? '-' }}
                                 </td>
                                 <td style="text-align: center; vertical-align: middle;">
-                                    @if ($r->file_path)
+                                    @if ($isApproved && $r->file_path)
                                         <a href="{{ Storage::url($r->file_path) }}" target="_blank" rel="noopener"
                                            class="sd-icon-btn" title="Buka file report" aria-label="Buka file report">
                                             <i class="fa-regular fa-file-lines"></i>

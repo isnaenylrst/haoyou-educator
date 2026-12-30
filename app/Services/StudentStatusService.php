@@ -62,7 +62,8 @@ class StudentStatusService
         });
 
         if ($ongoing) {
-            return 'Active';
+            // Cuti yang diisi admin saat kelas masih berjalan dipertahankan sampai diubah lagi
+            return $student->status === 'Inactive' ? 'Inactive' : 'Active';
         }
 
         // Masa cuti dan expired tiap enrollment; yang dipakai adalah enrollment dengan expired paling akhir

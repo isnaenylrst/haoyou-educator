@@ -1843,6 +1843,7 @@ class KelasController extends Controller
             'session_date'                 => ['required_if:scope,one', 'nullable', 'date'],
             'day'                          => ['required_if:scope,following', 'nullable', Rule::in(self::DAYS)],
             'start_time'                   => ['required', 'date_format:H:i'],
+            'end_time'                     => ['required', 'date_format:H:i', 'after:start_time'],
             'room'                         => ['nullable', 'string', 'max:255'],
             'reason'                       => ['nullable', 'string', 'max:255'],
             'confirm_outside_availability' => ['nullable', 'boolean'],
@@ -1857,6 +1858,8 @@ class KelasController extends Controller
             'payment_method'      => [Rule::requiredIf($wantsHv), 'nullable', Rule::in(self::PAYMENT_METHODS)],
             'proof'               => [Rule::requiredIf($wantsHv), 'nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
         ], [
+            'end_time.required'            => 'Jam selesai wajib diisi.',
+            'end_time.after'               => 'Jam selesai harus setelah jam mulai.',
             'proof.required'               => 'Bukti pembayaran home visit wajib diunggah.',
             'payer_enrollment_id.required' => 'Pilih siswa yang membayar home visit.',
             'payment_date.required'        => 'Tanggal pembayaran home visit wajib diisi.',
@@ -1922,7 +1925,7 @@ class KelasController extends Controller
         }
 
         $reschedule = Arr::only($data, [
-            'scope', 'session_date', 'day', 'start_time', 'room', 'reason', 'confirm_outside_availability',
+            'scope', 'session_date', 'day', 'start_time', 'end_time', 'room', 'reason', 'confirm_outside_availability',
         ]);
 
         // Ruangan baru dipakai saat lokasi diganti ke Studio, bukan saat memindah jadwal
