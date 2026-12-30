@@ -14,6 +14,7 @@ use App\Services\ProgressReportService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -180,50 +181,61 @@ class ProgressReportController extends Controller
         $dates = ProgressReportDocument::meetingDatesForClass($e->class_id);
         $journalAtts = $this->journalAttendanceForStudent($e->class_id, $e->student_id);
 
-        if ($report && !empty($report->content)) {
-            return collect($report->content)->map(function ($r, $i) use ($dates, $journalAtts) {
-                $mNum = $r['meeting'] ?? ($i + 1);
-                $mKey = (string) (int) $mNum;
-                $jAtt = $journalAtts->get($mKey);
-                $jDesc = $jAtt?->description ?: ($jAtt?->note ?? '');
-
-                return [
-                    'meeting'      => $mNum,
-                    'meeting_date' => $dates->get($mKey) ?? ($r['meeting_date'] ?? '-'),
-                    'material'     => $r['material'] ?? '',
-                    'level'        => !empty($r['level']) ? $r['level'] : ($jAtt?->achievement_level ?? ''),
-                    'description'  => !empty($r['description']) ? $r['description'] : $jDesc,
-                ];
-            })->values()->all();
-        }
-
-        $journals = DB::table('teaching_journals as j')
+        // Baris dari jurnal yang sudah diisi (terdeteksi otomatis)
+        $journalRows = DB::table('teaching_journals as j')
             ->leftJoin('materials as m', 'm.id', '=', 'j.material_id')
             ->where('j.class_id', $e->class_id)->where('j.class_status', 'Conducted')
             ->orderBy('j.session_date')->orderBy('j.id')
-            ->get(['j.meeting_number', 'j.material_taught', 'j.learning_activities', 'm.title as material_title']);
-
-        if ($journals->isNotEmpty()) {
-            return $journals->values()->map(function ($j, $i) use ($dates, $journalAtts) {
-                $mNum = $j->meeting_number ?: ($i + 1);
-                $mKey = (string) (int) $mNum;
-                $jAtt = $journalAtts->get($mKey);
-                $jDesc = $jAtt?->description ?: ($jAtt?->note ?? '');
+            ->get(['j.meeting_number', 'j.session_date', 'j.material_taught', 'j.learning_activities', 'm.title as material_title'])
+            ->map(function ($j, $i) use ($journalAtts) {
+                $no   = (int) ($j->meeting_number ?: $i + 1);
+                $jAtt = $journalAtts->get((string) $no);
 
                 return [
-                    'meeting'      => $mNum,
-                    'meeting_date' => $dates->get($mKey) ?? '-',
+                    'meeting'      => $no,
+                    'meeting_date' => Carbon::parse($j->session_date)->locale('id')->isoFormat('ddd, D MMM Y'),
                     'material'     => trim((string) ($j->material_taught ?: ($j->material_title ?: $j->learning_activities))),
                     'level'        => $jAtt?->achievement_level ?? '',
-                    'description'  => $jDesc,
+                    'description'  => $jAtt?->description ?: ($jAtt?->note ?? ''),
                 ];
-            })->all();
+            });
+
+        $plain = fn ($html) => mb_strtolower(trim(html_entity_decode(strip_tags((string) $html))));
+
+        // Draft tersimpan: isian guru dipertahankan, jurnal hanya melengkapi
+        if ($report && !empty($report->content)) {
+            $rows = collect($report->content)->values()->map(function ($r, $i) use ($dates, $journalRows) {
+                $no    = $r['meeting'] ?? ($i + 1);
+                $jRow  = $journalRows->firstWhere('meeting', (int) $no);
+                $typed = $r['meeting_date'] ?? '';
+
+                return [
+                    'meeting'      => $no,
+                    'meeting_date' => ($typed !== '' && $typed !== '-') ? $typed : ($dates->get((string) (int) $no) ?? '-'),
+                    'material'     => !empty($r['material']) ? $r['material'] : ($jRow['material'] ?? ''),
+                    'level'        => !empty($r['level']) ? $r['level'] : ($jRow['level'] ?? ''),
+                    'description'  => !empty($r['description']) ? $r['description'] : ($jRow['description'] ?? ''),
+                ];
+            });
+
+            // Jurnal baru yang belum ada di draft ikut ditambahkan
+            $new = $journalRows->reject(fn ($j) => $rows->contains(fn ($r) => (int) $r['meeting'] === $j['meeting']
+                || $r['meeting_date'] === $j['meeting_date']
+                || ($j['material'] !== '' && $plain($r['material']) === $plain($j['material']))));
+
+            return $rows->concat($new)->sortBy(fn ($r) => (int) $r['meeting'])->values()->all();
         }
 
-        $jAtt1 = $journalAtts->get('1');
-        $jDesc1 = $jAtt1?->description ?: ($jAtt1?->note ?? '');
+        // Belum ada draft: mulai dari pertemuan 1, nomor tanpa jurnal dibuat kosong
+        $last  = max(1, (int) $journalRows->max('meeting'));
+        $blank = collect(range(1, $last))
+            ->diff($journalRows->pluck('meeting'))
+            ->map(fn ($no) => [
+                'meeting' => $no, 'meeting_date' => $dates->get((string) $no) ?? '-',
+                'material' => '', 'level' => '', 'description' => '',
+            ]);
 
-        return [['meeting' => 1, 'meeting_date' => $dates->get('1') ?? '-', 'material' => '', 'level' => $jAtt1?->achievement_level ?? '', 'description' => $jDesc1]];
+        return $journalRows->concat($blank)->sortBy('meeting')->values()->all();
     }
 
     /** Baris editor dari template Kurikulum; level & description diambil dari isian guru yang sudah tersimpan atau dari jurnal. */
@@ -241,7 +253,7 @@ class ProgressReportController extends Controller
 
             return [
                 'meeting'      => $m->meeting_number,
-                'meeting_date' => $dates->get($mKey) ?? ($old['meeting_date'] ?? '-'),
+                'meeting_date' => !empty($old['meeting_date']) && $old['meeting_date'] !== '-' ? $old['meeting_date'] : ($dates->get($mKey) ?? '-'),
                 'material'     => $m->materials,   // dikunci: dari Kurikulum
                 'level'        => !empty($old['level']) ? $old['level'] : ($jAtt?->achievement_level ?? ''),
                 'description'  => !empty($old['description']) ? $old['description'] : $jDesc,
@@ -376,6 +388,14 @@ class ProgressReportController extends Controller
                 return back()->withInput()->with('error', self::NEED_SIGNATURE_MSG);
             }
         }
+        // Saat diajukan, baris pertemuan yang masih kosong total tidak ikut
+        if ($action === 'submit') {
+            $request->merge(['materials' => array_values(array_filter(
+                (array) $request->input('materials', []),
+                fn ($m) => ! ProgressReportDocument::isBlankRow((array) $m)
+            ))]);
+        }
+
         $data = $request->validate(ProgressReportDocument::rules($action === 'submit'), ProgressReportDocument::messages());
 
         [$present, $total] = $this->attendanceStats($e->class_id, $e->student_id);
@@ -447,6 +467,10 @@ class ProgressReportController extends Controller
 
         foreach ($drafts as $report) {
             $report->update([
+                'content'                => array_values(array_filter(
+                    (array) $report->content,
+                    fn ($m) => ! ProgressReportDocument::isBlankRow((array) $m)
+                )),
                 'status'                 => 'Submitted',
                 'submitted_at'           => now(),
                 'returned_at'            => null,

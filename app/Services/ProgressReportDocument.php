@@ -36,7 +36,9 @@ class ProgressReportDocument
         $rows = collect($report->content ?? [])->values()->map(function ($r, $i) use ($meetingDates) {
             $meetingNum = ($r['meeting'] ?? '') !== '' && $r['meeting'] !== null ? $r['meeting'] : ($i + 1);
             $meetingKey = (string) (int) $meetingNum;
-            $dateFormatted = $meetingDates->get($meetingKey) ?? ($r['meeting_date'] ?? '-');
+            // tanggal ketikan guru diutamakan, kalau kosong pakai tanggal otomatis
+            $typed = trim((string) ($r['meeting_date'] ?? ''));
+            $dateFormatted = ($typed !== '' && $typed !== '-') ? $typed : ($meetingDates->get($meetingKey) ?? '-');
 
             return [
                 'no'           => $meetingNum,
@@ -249,6 +251,7 @@ class ProgressReportDocument
             'report_period'             => 'nullable|string|max:100',
             'materials'                 => $strict ? 'required|array|min:1' : 'nullable|array',
             'materials.*.meeting'       => 'nullable|string|max:10',
+            'materials.*.meeting_date'  => 'nullable|string|max:30',
             'materials.*.material'      => ($strict ? 'required' : 'nullable') . '|string|max:20000',
             'materials.*.level'         => [$req, \Illuminate\Validation\Rule::in($levels)],
             'materials.*.description'   => $req . '|string|max:10000',
@@ -278,6 +281,12 @@ class ProgressReportDocument
      * Bersihkan HTML editor pada baris materi SEBELUM validasi/penyaringan,
      * supaya "<p><br></p>" (kosong) dianggap kosong dan skrip berbahaya terbuang.
      */
+    /** Baris tanpa materi, level, dan description. */
+    public static function isBlankRow(array $m): bool
+    {
+        return ! filled($m['material'] ?? null) && ! filled($m['level'] ?? null) && ! filled($m['description'] ?? null);
+    }
+
     public static function cleanRows(array $materials): array
     {
         foreach ($materials as $i => $m) {
@@ -315,9 +324,11 @@ class ProgressReportDocument
         })->filter(fn ($a) => $a['assessment'] !== '' || $a['score'] !== '')->values()->all();
 
         $rows = collect($data['materials'] ?? [])
-            ->filter(fn ($m) => filled($m['material'] ?? null) || filled($m['level'] ?? null) || filled($m['description'] ?? null))
+            ->filter(fn ($m) => filled($m['meeting'] ?? null) || ! self::isBlankRow($m))
+            ->sortBy(fn ($m) => (int) ($m['meeting'] ?? 0))
             ->map(fn ($m) => [
                 'meeting'     => trim((string) ($m['meeting'] ?? '')),
+                'meeting_date' => trim((string) ($m['meeting_date'] ?? '')),
                 'material'    => \App\Support\RichText::clean((string) ($m['material'] ?? '')),
                 'level'       => (string) ($m['level'] ?? ''),
                 'description' => \App\Support\RichText::clean((string) ($m['description'] ?? '')),

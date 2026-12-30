@@ -82,7 +82,7 @@
                     <tr class="pr-row">
                         <td><input class="pr-in text-center" name="materials[{{ $i }}][meeting]" value="{{ $r['meeting'] ?? ($i + 1) }}" maxlength="10" @if($lock) readonly style="background:#eee" @endif></td>
                         <td>
-                            <input class="pr-in text-center" name="materials[{{ $i }}][meeting_date]" value="{{ $r['meeting_date'] ?? '-' }}" readonly style="background:#f8f9fa; font-size:11px; cursor:default;" title="Tanggal pertemuan otomatis dari sistem">
+                            <input class="pr-in text-center" name="materials[{{ $i }}][meeting_date]" value="{{ ($r['meeting_date'] ?? '-') === '-' ? '' : $r['meeting_date'] }}" maxlength="30" placeholder="Ketik tanggal" style="font-size:11px">
                         </td>
                         <td>
                             @if($lock)
@@ -230,8 +230,11 @@ document.addEventListener('DOMContentLoaded', function () {
     document.getElementById('addRow').addEventListener('click', function () {
         const i = tbody.querySelectorAll('tr.pr-row').length;
         const tr = document.createElement('tr'); tr.className = 'pr-row';
-        tr.innerHTML = '<td><input class="pr-in text-center" name="materials[' + i + '][meeting]" value="' + (i + 1) + '" maxlength="10"></td>'
-            + '<td><input class="pr-in text-center" name="materials[' + i + '][meeting_date]" value="-" readonly style="background:#f8f9fa; font-size:11px; cursor:default;"></td>'
+        // nomor pertemuan = angka terkecil yang belum dipakai
+        const used = Array.from(tbody.querySelectorAll('input[name$="[meeting]"]'), x => parseInt(x.value, 10));
+        let no = 1; while (used.includes(no)) no++;
+        tr.innerHTML = '<td><input class="pr-in text-center" name="materials[' + i + '][meeting]" value="' + no + '" maxlength="10"></td>'
+            + '<td><input class="pr-in text-center" name="materials[' + i + '][meeting_date]" maxlength="30" placeholder="Ketik tanggal" style="font-size:11px"></td>'
             + '<td><textarea class="rt-field" name="materials[' + i + '][material]" placeholder="Student learned ..."></textarea></td>'
             + '<td><select class="pr-in" name="materials[' + i + '][level]"><option value="">-- pilih --</option>' + levels.map(l => '<option value="' + esc(l) + '">' + esc(l) + '</option>').join('') + '</select></td>'
             + '<td><textarea class="rt-field" name="materials[' + i + '][description]" placeholder="The student ..."></textarea></td>'
