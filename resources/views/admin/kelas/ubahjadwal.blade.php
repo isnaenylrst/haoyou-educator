@@ -128,13 +128,13 @@
                     </div>
 
                     {{-- "Pertemuan ini saja": pilih tanggal --}}
-                    <div class="form-field" id="rs_date_field">
+                    <div class="form-field full" id="rs_date_field">
                         <label>Tanggal Baru *</label>
                         <input type="date" id="rs_date" onchange="refreshAvailability()">
                     </div>
 
                     {{-- "Pertemuan ini dan seterusnya": pilih hari (pola mingguan baru) --}}
-                    <div class="form-field" id="rs_day_field" style="display:none;">
+                    <div class="form-field full" id="rs_day_field" style="display:none;">
                         <label>Hari Baru *</label>
                         <select id="rs_day" onchange="updateFollowingPreview(); refreshAvailability()">
                             <option value="Senin">Senin</option>
@@ -150,8 +150,12 @@
 
                     <div class="form-field">
                         <label>Jam Mulai *</label>
-                        <input type="time" id="rs_start" required oninput="refreshAvailability()">
-                        <span class="form-hint">Durasi pertemuan tetap sama.</span>
+                        <input type="time" id="rs_start" required oninput="onStartInput()">
+                    </div>
+
+                    <div class="form-field">
+                        <label>Jam Selesai *</label>
+                        <input type="time" id="rs_end" required oninput="onEndInput()">
                     </div>
 
                     {{-- Ketersediaan guru: jam yang diisi guru dikurangi jadwal kelas lain --}}
@@ -342,6 +346,7 @@
     const sesData = {};
     SESSIONS.forEach(s => { sesData[s.id] = s; });
     let rsSession = null;
+    let rsDur = 0; // durasi (menit) yang sedang dipakai form
 
     const TEACHER_SLOTS = @json($teacherSlots);
 
@@ -433,14 +438,17 @@
             return;
         }
 
-        const dur   = toMin(s.end) - toMin(s.start);
-        const start = toMin(document.getElementById('rs_start').value || s.start);
-        const end   = start + dur;
+        const dur    = rsDur;
+        const start  = toMin(document.getElementById('rs_start').value || s.start);
+        const endVal = document.getElementById('rs_end').value;
+        const end    = endVal ? toMin(endVal) : start + dur;
         const info  = teacherDayInfo(s, t.day, t.scope, t.iso);
 
         // Status untuk jam yang sedang diisi
         let status;
-        if (info.free.some(w => start >= w.start && end <= w.end)) {
+        if (end <= start) {
+            status = ['bad', 'Jam selesai harus setelah jam mulai.'];
+        } else if (info.free.some(w => start >= w.start && end <= w.end)) {
             status = ['ok', `Jam ${fmtMin(start)}–${fmtMin(end)} tersedia untuk guru.`];
         } else {
             const clash = info.busy.find(b => start < b.end && end > b.start);
@@ -496,9 +504,28 @@
         weekCard.style.display = '';
     }
 
+    // Jam mulai berubah: jam selesai ikut bergeser dengan durasi yang sama
+    function onStartInput() {
+        const start = document.getElementById('rs_start').value;
+        if (start) {
+            document.getElementById('rs_end').value = fmtMin(Math.min(toMin(start) + rsDur, 1439));
+        }
+        refreshAvailability();
+    }
+
+    // Jam selesai diubah admin: durasi mengikuti
+    function onEndInput() {
+        const start = document.getElementById('rs_start').value;
+        const end   = document.getElementById('rs_end').value;
+        if (start && end && toMin(end) > toMin(start)) {
+            rsDur = toMin(end) - toMin(start);
+        }
+        refreshAvailability();
+    }
+
     function pickStart(hhmm) {
         document.getElementById('rs_start').value = hhmm;
-        refreshAvailability();
+        onStartInput();
     }
 
     function pickDay(idx) {
@@ -673,6 +700,8 @@
         dateInput.min = todayIso();
         dateInput.value = s.date;
         document.getElementById('rs_start').value = s.start;
+        document.getElementById('rs_end').value = s.end;
+        rsDur = toMin(s.end) - toMin(s.start);
         document.getElementById('rs_reason').value = '';
 
         // Ruangan hanya relevan untuk pertemuan offline (Studio)
@@ -843,9 +872,15 @@
         const date      = document.getElementById('rs_date').value;
         const start     = document.getElementById('rs_start').value;
         const hv        = ! following && selectedHv() === '1' && s.can_home_visit;
+        const end       = document.getElementById('rs_end').value;
 
         if (! start || (! following && ! date)) {
             showRescheduleError([following ? 'Hari dan jam mulai wajib diisi.' : 'Tanggal dan jam mulai wajib diisi.']);
+            return;
+        }
+
+        if (! end || toMin(end) <= toMin(start)) {
+            showRescheduleError(['Jam selesai wajib diisi dan harus setelah jam mulai.']);
             return;
         }
 
@@ -860,6 +895,7 @@
         form.append('_method', 'PUT');
         form.append('scope', scope);
         form.append('start_time', start);
+        form.append('end_time', end);
         form.append('confirm_outside_availability', document.getElementById('rs_confirm').checked ? '1' : '0');
 
         const reason = document.getElementById('rs_reason').value.trim();

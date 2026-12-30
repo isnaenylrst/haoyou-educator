@@ -38,6 +38,7 @@ use App\Services\PaymentInstallmentService;
 use App\Services\PointService;
 use App\Services\RegistrationFormService;
 use App\Services\StudentImportExportService;
+use App\Services\StudentStatusService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,8 @@ class SiswaController extends Controller
 
     public function index(Request $request)
     {
+        app(StudentStatusService::class)->syncAll();
+
         $query = Student::query()
             ->with([
                 'user',
@@ -531,6 +534,8 @@ class SiswaController extends Controller
     /** Halaman penuh Detail & Edit siswa (menggantikan modal di daftar siswa). */
     public function detail(Student $siswa)
     {
+        app(StudentStatusService::class)->sync($siswa);
+
         $siswa->load([
             'candidateStudent',
             'user',

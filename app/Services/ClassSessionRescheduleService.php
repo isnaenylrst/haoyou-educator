@@ -315,6 +315,15 @@ class ClassSessionRescheduleService
         $minutes = abs((int) Carbon::parse($s->start_time)->diffInMinutes(Carbon::parse($s->end_time)));
         $start   = Carbon::parse($data['start_time']);
 
+        // Jam selesai diisi admin; kalau tidak dikirim, durasi lama dipertahankan
+        $end = filled($data['end_time'] ?? null)
+            ? Carbon::parse($data['end_time'])
+            : $start->copy()->addMinutes($minutes);
+
+        if ($end->lte($start)) {
+            throw ValidationException::withMessages(['end_time' => 'Jam selesai harus setelah jam mulai.']);
+        }
+
         // Ruangan opsional: kolom ruangan di form dikosongkan = belum diisi (null), bisa diisi nanti.
         // Bila form tidak mengirim kolom ruangan sama sekali, ruangan lama dipertahankan.
         $room = $s->location_type === 'Studio' && array_key_exists('room', $data)
@@ -328,7 +337,7 @@ class ClassSessionRescheduleService
         return [
             'date'  => Carbon::parse($data['session_date'])->toDateString(),
             'start' => $start->format('H:i:s'),
-            'end'   => $start->copy()->addMinutes($minutes)->format('H:i:s'),
+            'end'   => $end->format('H:i:s'),
             'room'  => $room,
         ];
     }
