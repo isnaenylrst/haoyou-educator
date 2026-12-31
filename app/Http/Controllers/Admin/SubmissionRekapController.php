@@ -152,6 +152,11 @@ class SubmissionRekapController extends Controller
                     'admin_signer_name'    => trim($request->signer_name),
                 ]);
 
+                // TTD Owner otomatis: kalau berhasil, tidak perlu menunggu Owner
+                if (\App\Services\AutoOwnerSign::sign('submission', $submission)) {
+                    return back()->with('success', 'Pengajuan diverifikasi Admin dan otomatis ditandatangani Owner.');
+                }
+
                 // Notifikasi ke seluruh tim Owner
                 $owners = User::whereHas('level', fn ($q) => $q->where('nama_level', 'Owner'))->get();
                 foreach ($owners as $owner) {
