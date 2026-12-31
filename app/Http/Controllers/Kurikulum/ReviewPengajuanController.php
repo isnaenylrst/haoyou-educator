@@ -474,6 +474,9 @@ class ReviewPengajuanController extends Controller
 
                 \App\Services\ProgressReportDocument::store($progressReport->refresh());
 
+            // TTD Owner otomatis
+            \App\Services\AutoOwnerSign::sign('report', $progressReport);
+
             // Notifikasi ke Siswa
             if ($progressReport->student?->user) {
                 $progressReport->student->user->notify(new AppNotification(
@@ -670,6 +673,10 @@ class ReviewPengajuanController extends Controller
             'reviewed_by' => Auth::id(),
             'reviewed_at' => now(),
         ]);
+
+        if ($data['decision'] === 'Approved') {
+            \App\Services\AutoOwnerSign::sign('certificate', $certificate);
+        }
 
         return back()->with('success', $data['decision'] === 'Approved'
             ? 'Sertifikat di-ACC dan sekarang tampil di siswa.'

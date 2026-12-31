@@ -155,7 +155,9 @@ class OperationalExpenseController extends Controller
             'status'               => 'Menunggu Owner',
         ]);
 
-        $this->notifyOwners($expense);
+        if (! \App\Services\AutoOwnerSign::sign('expense', $expense)) {
+            $this->notifyOwners($expense);
+        }
 
         return back()->with('success', 'Pengeluaran kas dicatat dan diteruskan ke Owner untuk ditandatangani.');
     }
@@ -193,7 +195,9 @@ class OperationalExpenseController extends Controller
             Storage::disk('public')->delete($oldReceipt);
         }
 
-        $this->notifyOwners($expense);
+        if (! \App\Services\AutoOwnerSign::sign('expense', $expense)) {
+            $this->notifyOwners($expense);
+        }
 
         return back()->with('success', 'Data diperbarui dan dikirim ulang ke Owner.');
     }
