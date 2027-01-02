@@ -320,7 +320,7 @@ class ScheduleController extends Controller
             ->whereIn('c.status', ['Open', 'Running'])
             ->whereNull('cs.effective_until')
             ->whereNotIn('c.id', $withSessions)
-            ->select('cs.*', 'c.class_name', 'c.delivery_mode')
+            ->select('cs.*', 'c.class_name', 'c.delivery_mode', 'c.start_date', 'c.end_date')
             ->get();
 
         $monday = now()->startOfWeek(Carbon::MONDAY);
@@ -329,6 +329,8 @@ class ScheduleController extends Controller
             if (!isset(self::DAYS[$s->day])) continue;
             foreach ([0, 7] as $plus) {
                 $date  = $monday->copy()->addDays(self::DAYS[$s->day] + $plus);
+                if ($s->start_date && $date->toDateString() < substr((string) $s->start_date, 0, 10)) continue;
+                if ($s->end_date && $date->toDateString() > substr((string) $s->end_date, 0, 10)) continue;
                 $start = Carbon::parse($date->toDateString() . ' ' . $s->start_time);
                 $end   = Carbon::parse($date->toDateString() . ' ' . $s->end_time);
                 if ($end->lt(now())) continue;
