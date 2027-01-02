@@ -45,6 +45,10 @@
     table.hy-grid th, table.hy-grid td { border: 1px solid #000; padding: 5px 7px; vertical-align: top; }
     table.hy-grid th { background: #ffe699; text-align: center; font-weight: bold; font-size: 11.5px; }
     table.hy-grid tr { page-break-inside: auto; }
+    /* Lebar kolom dikunci dan teks panjang (termasuk Mandarin tanpa spasi) dipaksa turun baris,
+       supaya tabel tidak melebar keluar halaman PDF. */
+    table.hy-grid, .hy-sign { table-layout: fixed; }
+    table.hy-grid th, table.hy-grid td { word-wrap: break-word; overflow-wrap: break-word; }
     .hy-c { text-align: center; }
     .rt p { margin: 0 0 4px 0; }
     .rt ul, .rt ol { margin: 2px 0 4px 0; padding-left: 18px; }

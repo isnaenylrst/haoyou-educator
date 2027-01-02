@@ -82,7 +82,7 @@ class SiswaLearningController extends Controller
         );
 
         $path = \App\Services\ProgressReportDocument::absolutePath($report);
-        if (!$path) {
+        if (!$path || filemtime($path) < filemtime(resource_path('views/partials/progress-report-document.blade.php'))) {
             \App\Services\ProgressReportDocument::store($report);
             $path = \App\Services\ProgressReportDocument::absolutePath($report);
         }
