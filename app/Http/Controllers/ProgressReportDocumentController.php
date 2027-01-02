@@ -45,7 +45,9 @@ class ProgressReportDocumentController extends Controller
         $this->authorizeView($report);
 
         $path = ProgressReportDocument::absolutePath($report);
-        if (!$path) {
+        // Buat ulang juga kalau PDF tersimpan lebih lama dari template dokumennya
+        $template = resource_path('views/partials/progress-report-document.blade.php');
+        if (!$path || filemtime($path) < filemtime($template)) {
             ProgressReportDocument::store($report);
             $path = ProgressReportDocument::absolutePath($report);
         }
