@@ -75,6 +75,13 @@ class WeeklyScheduleGridService
             ->unique()
             ->flip();
 
+        // Masa berlaku tiap pola + tanggal selesai kelas (sama dengan halaman Jadwal Admin)
+        $limits = DB::table('class_schedules as cs')
+            ->join('classes as c', 'c.id', '=', 'cs.class_id')
+            ->whereIn('cs.id', $rows->pluck('id'))
+            ->get(['cs.id', 'cs.effective_from', 'cs.effective_until', 'c.start_date', 'c.end_date'])
+            ->keyBy('id');
+
         // 2) Kelas tanpa data class_sessions pada minggu ini tetap jatuh ke pola class_schedules (fallback)
         foreach ($rows as $r) {
             // Jika kelas sudah punya pertemuan di minggu ini atau sesi aslinya dipindah ke luar minggu ini, jangan fallback
@@ -83,6 +90,17 @@ class WeeklyScheduleGridService
             }
 
             $date = $weekStart->copy()->addDays(self::DAYS[$r->day])->toDateString();
+
+            $limit = $limits->get($r->id);
+            $day   = fn ($v) => $v ? substr((string) $v, 0, 10) : null;
+            if ($limit && (
+                ($day($limit->effective_from) && $date < $day($limit->effective_from))
+                || ($day($limit->effective_until) && $date > $day($limit->effective_until))
+                || ($day($limit->start_date) && $date < $day($limit->start_date))
+                || ($day($limit->end_date) && $date > $day($limit->end_date))
+            )) {
+                continue;   // pola tidak berlaku, kelas belum mulai, atau sudah selesai
+            }
             $entries->push(self::entry(
                 $r,
                 $r->id,

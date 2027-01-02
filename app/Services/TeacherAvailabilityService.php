@@ -37,6 +37,11 @@ class TeacherAvailabilityService
      */
     public static function conflictWith(int $teacherId, ClassModel $class): ?string
     {
+        // Periode kelas yang ditawarkan: kelas lain yang sudah selesai sebelum ini tidak dihitung
+        $today = now()->toDateString();
+        $from  = $class->start_date ? max($today, $class->start_date->toDateString()) : $today;
+        $to    = $class->end_date?->toDateString();
+
         foreach ($class->schedules as $s) {
             $clash = DB::table('class_schedules as cs')
                 ->join('classes as c', 'c.id', '=', 'cs.class_id')
@@ -47,6 +52,7 @@ class TeacherAvailabilityService
                 ->where('cs.day', $s->day)
                 ->where('cs.start_time', '<', $s->end_time)
                 ->where('cs.end_time', '>', $s->start_time)
+                ->tap(fn ($q) => self::onlyRunning($q, $from, $to))
                 ->value('c.class_name');
 
             if ($clash) {
@@ -55,6 +61,20 @@ class TeacherAvailabilityService
         }
 
         return null;
+    }
+
+    /**
+     * Batasi ke jadwal yang masih berlaku pada periode $from..$to,
+     * mengikuti halaman Jadwal Admin (masa berlaku pola + tanggal selesai kelas).
+     * Query harus memakai alias cs (class_schedules) dan c (classes).
+     */
+    public static function onlyRunning($query, string $from, ?string $to = null): void
+    {
+        $query->where(fn ($w) => $w->whereNull('cs.effective_until')->orWhereDate('cs.effective_until', '>=', $from))
+            ->where(fn ($w) => $w->whereNull('c.end_date')->orWhereDate('c.end_date', '>=', $from))
+            ->when($to, fn ($q) => $q
+                ->where(fn ($w) => $w->whereNull('cs.effective_from')->orWhereDate('cs.effective_from', '<=', $to))
+                ->where(fn ($w) => $w->whereNull('c.start_date')->orWhereDate('c.start_date', '<=', $to)));
     }
 
     /** Slot baru tidak boleh tumpang tindih dengan slot lain di hari yang sama. */
@@ -88,6 +108,7 @@ class TeacherAvailabilityService
             ->where('cs.day', $day)
             ->where('cs.start_time', '<', $end)
             ->where('cs.end_time', '>', $start)
+            ->tap(fn ($q) => self::onlyRunning($q, now()->toDateString()))
             ->value('c.class_name');
     }
 
@@ -102,6 +123,7 @@ class TeacherAvailabilityService
             ->whereIn('c.teacher_id', $teacherIds)
             ->where('c.teacher_response', 'Accepted')
             ->whereIn('c.status', ['Open', 'Running'])
+            ->tap(fn ($q) => self::onlyRunning($q, now()->toDateString()))
             ->get(['c.teacher_id', 'c.id as class_id', 'c.class_name', 'cs.day', 'cs.start_time', 'cs.end_time'])
             ->groupBy('teacher_id');
     }
